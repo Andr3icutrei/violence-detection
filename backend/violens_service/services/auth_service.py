@@ -1,3 +1,4 @@
+import asyncio
 from google.auth.transport import requests
 from fastapi import Depends, HTTPException, status
 from google.oauth2 import id_token
@@ -6,7 +7,7 @@ from api.dependencies.token_from_cookie import get_token_from_cookie
 from api.dependencies.users_repository import get_users_repository
 from core.security import verify_password
 from helpers.env_helper import get_env_variable
-from helpers.jwt_helper import decode_jwt_token
+from helpers.jwt_helper import verify_access_token
 from models.user import User
 from repositories.users_repository import UsersRepository
 from schemas.auth_schema import TokenSchema
@@ -16,11 +17,12 @@ class AuthService:
         self.users_repository: UsersRepository = users_repository
 
     async def login(self, email: str, password: str):
-        user: User | None = await self.users_repository.get_by_email(email)
+        normalized_email = email.strip().lower()
+        user: User | None = await self.users_repository.get_by_email(normalized_email)
         if user is None:
             raise HTTPException(
                 status_code = status.HTTP_404_NOT_FOUND,
-                detail = f"User with email {email} not found."
+                detail = f"User with email {normalized_email} not found."
             )
         if not user.is_account_verified:
             raise HTTPException(
@@ -38,6 +40,11 @@ class AuthService:
                     "message": "Account is banned. Please contact support for more information.",
                 },
             )
+        if user.auth_provider != "local" or not user.hashed_password:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="This account uses external sign-in. Please log in with Google.",
+            )
         if verify_password(password, user.hashed_password):
             return user
         else:
@@ -48,7 +55,12 @@ class AuthService:
 
     async def login_google(self, data: TokenSchema):
         try:
-            id_info = id_token.verify_oauth2_token(data.tokenId, requests.Request(), get_env_variable("GOOGLE_AUTH_CLIENT_ID"))
+            id_info = await asyncio.to_thread(
+                id_token.verify_oauth2_token,
+                data.tokenId,
+                requests.Request(),
+                get_env_variable("GOOGLE_AUTH_CLIENT_ID"),
+            )
             email = id_info.get("email")
         except ValueError:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid token")
@@ -56,13 +68,14 @@ class AuthService:
         if email is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email not found in token")
 
-        user: User | None = await self.users_repository.get_by_email(email)
+        normalized_email = email.strip().lower()
+        user: User | None = await self.users_repository.get_by_email(normalized_email)
 
         if user is None:
             try:
-                user = await self.users_repository.create_user_google(email)
+                user = await self.users_repository.create_user_google(normalized_email)
             except Exception as e:
-                raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Error creating user: {str(e)}")
+                raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error creating user") from e
         else:
             if user.is_banned:
                 raise HTTPException(
@@ -77,7 +90,7 @@ class AuthService:
                     user.auth_provider = "google"
                     await self.users_repository.save_changes(user)
                 except Exception as e:
-                    raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Error updating user authentication provider: {str(e)}")
+                    raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error updating user authentication provider") from e
         return user
 
 
@@ -85,10 +98,7 @@ async def _get_user_from_token(
     token: str,
     users_repository: UsersRepository,
 ) -> User:
-    decoded_token = decode_jwt_token(token, "SECRET_JWT_KEY")
-
-    if decoded_token is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token has expired")
+    decoded_token = verify_access_token(token)
 
     user_id = decoded_token.get("sub")
 
@@ -104,6 +114,15 @@ async def _get_user_from_token(
 
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    if user.is_banned:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "ACCOUNT_BANNED",
+                "message": "Account is banned. Please contact support for more information.",
+            },
+        )
 
     return user
 

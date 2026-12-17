@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams, HttpResponse } from '@angular/common/http';
 import { Observable, throwError } from 'rxjs';
 import { VideoResponseDto } from '../../core/api/models/video-response-dto';
-import { environment } from '../../../environments/environment.development';
+import { environment } from '../../../environments/environment';
 import { DatasetStatus } from '../../core/api/models/dataset-status';
 
 @Injectable({

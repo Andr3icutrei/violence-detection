@@ -296,3 +296,7 @@ baseline.json
 
 # pnpm store
 .pnpm-store
+
+# Local TLS keys & certificates (never commit private keys)
+*.pem
+frontend/ssl/

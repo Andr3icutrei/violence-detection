@@ -218,6 +218,7 @@ export class ReviewDatasetItem implements OnInit, OnDestroy {
           this.cdr.detectChanges();
         },
         error: (error) => {
+          this.isSubmitted = false;
           this.isSubmitSuccessful = false;
           if (error.status === 400) {
             this.submitMessage = 'review-datasets.submit-invalid-videos-message';
@@ -234,7 +235,6 @@ export class ReviewDatasetItem implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.datasetUpdatedService.disconnect();
     this.datasetUpdatedSubscription.unsubscribe();
     this.formChangesSubscription.unsubscribe();
   }

@@ -20,7 +20,7 @@ load_dotenv()
 
 migration_url = os.getenv("MIGRATION_URL")
 if migration_url is None:
-    raise ValueError("DATABASE_URL environment variable is not set")
+    raise ValueError("MIGRATION_URL environment variable is not set")
 else:
     config.set_main_option("sqlalchemy.url", migration_url)
 

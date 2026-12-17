@@ -1,3 +1,4 @@
+import asyncio
 import os
 from typing import Any, List
 import tempfile
@@ -18,6 +19,7 @@ ACCESS_KEY = os.getenv("ACCESS_KEY")
 BUCKET_NAME_DATASETS = os.getenv("BUCKET_NAME_DATASETS")
 BUCKET_NAME_MODELS = os.getenv("BUCKET_NAME_MODELS")
 MAX_MODEL_SIZE_BYTES = 500 * 1024 * 1024
+MAX_VIDEO_SIZE_BYTES = 500 * 1024 * 1024
 MODEL_EXTENSION = ".onnx"
 
 SECRET_AWS_KEY = os.getenv("SECRET_AWS_KEY")
@@ -83,26 +85,64 @@ async def create_unofficial_dataset_bucket(dataset_name: str, videos: List[Uploa
     if not videos:
         return
     for video in videos:
-        if not video.filename.lower().endswith(".mp4"):
+        if not video.filename or not video.filename.lower().endswith(".mp4"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid file format for '{video.filename}'. Only .mp4 files are allowed."
             )
+    uploaded_keys: List[str] = []
     try:
-        for video in videos:
-            object_key = f"{dataset_name}/{video.filename}"
-            await video.seek(0)
-            content = await video.read()
-            await put_object(
-                object_key=object_key,
-                body=content,
-                content_type=video.content_type
-            )
+        async with _s3_client() as s3_client:
+            for video in videos:
+                object_key = f"{dataset_name}/{video.filename}"
+                temp_path = None
+                try:
+                    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4")
+                    temp_path = temp_file.name
+                    temp_file.close()
+                    await video.seek(0)
+                    size_bytes = 0
+                    async with aiofiles.open(temp_path, "wb") as output:
+                        while True:
+                            chunk = await video.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            size_bytes += len(chunk)
+                            if size_bytes > MAX_VIDEO_SIZE_BYTES:
+                                raise HTTPException(
+                                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                                    detail=f"Video '{video.filename}' exceeds 500MB limit."
+                                )
+                            await output.write(chunk)
+                    await video.seek(0)
+                    with open(temp_path, "rb") as file_obj:
+                        await s3_client.put_object(
+                            Bucket=BUCKET_NAME_DATASETS,
+                            Key=object_key,
+                            Body=file_obj,
+                            ContentType=video.content_type or "video/mp4",
+                        )
+                    uploaded_keys.append(object_key)
+                finally:
+                    if temp_path and os.path.exists(temp_path):
+                        os.remove(temp_path)
+    except HTTPException:
+        if uploaded_keys:
+            try:
+                await delete_dataset_video_objects(uploaded_keys)
+            except Exception:
+                pass
+        raise
     except Exception as e:
+        if uploaded_keys:
+            try:
+                await delete_dataset_video_objects(uploaded_keys)
+            except Exception:
+                pass
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to upload videos: {str(e)}"
-        )
+            detail="Failed to upload videos."
+        ) from e
 
 async def upload_inference_model(dataset_name: str, model_file: UploadFile) -> str:
     if not model_file.filename or not model_file.filename.lower().endswith(MODEL_EXTENSION):
@@ -110,6 +150,12 @@ async def upload_inference_model(dataset_name: str, model_file: UploadFile) -> s
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid model format for '{model_file.filename}'. Only {MODEL_EXTENSION} files are allowed."
         )
+    if not BUCKET_NAME_MODELS:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="BUCKET_NAME_MODELS is not configured."
+        )
+
     temp_path = None
     try:
         temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=MODEL_EXTENSION)
@@ -130,19 +176,10 @@ async def upload_inference_model(dataset_name: str, model_file: UploadFile) -> s
                     )
                 await output.write(chunk)
 
-        validate_3dcnn_onnx(temp_path)
-    finally:
-        await model_file.close()
+        await asyncio.to_thread(validate_3dcnn_onnx, temp_path)
 
-    if not BUCKET_NAME_MODELS:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="BUCKET_NAME_MODELS is not configured."
-        )
-
-    safe_name = os.path.basename(model_file.filename)
-    object_key = f"models/{dataset_name}/{safe_name}"
-    try:
+        safe_name = os.path.basename(model_file.filename)
+        object_key = f"models/{dataset_name}/{safe_name}"
         async with _s3_client() as s3_client:
             with open(temp_path, "rb") as file_obj:
                 await s3_client.put_object(
@@ -151,10 +188,11 @@ async def upload_inference_model(dataset_name: str, model_file: UploadFile) -> s
                     Body=file_obj,
                     ContentType=model_file.content_type or "application/octet-stream",
                 )
+        return object_key
     finally:
+        await model_file.close()
         if temp_path and os.path.exists(temp_path):
             os.remove(temp_path)
-    return object_key
 
 
 async def delete_dataset_videos(dataset_name: str) -> None:

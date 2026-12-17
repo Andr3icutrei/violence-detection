@@ -1,3 +1,5 @@
+from collections import OrderedDict
+import threading
 import cv2
 import tempfile
 import os
@@ -10,6 +12,33 @@ import shutil
 from inference.onnx.pipeline import Onnx3dInferencePipeline
 from inference.onnx.preprocess import preprocess_video_for_inference, prepare_input_tensors
 
+_PIPELINE_CACHE_MAX = 3
+_PIPELINE_CACHE: OrderedDict[str, Onnx3dInferencePipeline] = OrderedDict()
+_PIPELINE_CACHE_LOCK = threading.Lock()
+
+
+def has_cached_pipeline(cache_key: str) -> bool:
+    with _PIPELINE_CACHE_LOCK:
+        return cache_key in _PIPELINE_CACHE
+
+
+def _get_or_create_pipeline(inference_model_path: str, cache_key: str | None) -> Onnx3dInferencePipeline:
+    if not cache_key:
+        return Onnx3dInferencePipeline(inference_model_path)
+    with _PIPELINE_CACHE_LOCK:
+        cached = _PIPELINE_CACHE.get(cache_key)
+        if cached is not None:
+            _PIPELINE_CACHE.move_to_end(cache_key)
+            return cached
+    pipeline = Onnx3dInferencePipeline(inference_model_path)
+    with _PIPELINE_CACHE_LOCK:
+        _PIPELINE_CACHE[cache_key] = pipeline
+        _PIPELINE_CACHE.move_to_end(cache_key)
+        while len(_PIPELINE_CACHE) > _PIPELINE_CACHE_MAX:
+            _PIPELINE_CACHE.popitem(last=False)
+    return pipeline
+
+
 def run_classification_and_occlusion(
     inference_model_path: str,
     temp_video_path: str,
@@ -19,7 +48,7 @@ def run_classification_and_occlusion(
 ) -> tuple[str, bool, float, float]:
     overlay_video_path = ""
     try:
-        pipeline = Onnx3dInferencePipeline(inference_model_path)
+        pipeline = _get_or_create_pipeline(inference_model_path, inference_model_cache_key)
         frames, frames_by_name = preprocess_video_for_inference(
             temp_video_path,
             inference_runtime.yolo_model,
@@ -58,9 +87,10 @@ def run_classification_only(
     inference_model_path: str,
     temp_video_path: str,
     inference_runtime,
+    inference_model_cache_key: str | None = None,
 ) -> tuple[str, float, float]:
     try:
-        pipeline = Onnx3dInferencePipeline(inference_model_path)
+        pipeline = _get_or_create_pipeline(inference_model_path, inference_model_cache_key)
         frames, frames_by_name = preprocess_video_for_inference(
             temp_video_path,
             inference_runtime.yolo_model,

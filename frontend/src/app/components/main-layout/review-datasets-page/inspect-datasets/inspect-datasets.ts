@@ -59,6 +59,7 @@ export class InspectDatasets implements OnInit, OnDestroy {
 
   public onPageChange(pageNumber: number): void {
     this.page = pageNumber;
+    this.loadDatasets();
   }
 
   public getDatasetStatusName(status: DatasetStatus): string {
@@ -87,7 +88,7 @@ export class InspectDatasets implements OnInit, OnDestroy {
       .getDatasets(this.searchTerm, this.page, this.pageSize, this.selectedDatasetStatus, false)
       .subscribe({
         next: (data: DatasetToReviewResponseDto[]): void => {
-          this.hasMoreDatasets = data.length > this.pageSize;
+          this.hasMoreDatasets = data.length >= this.pageSize;
           this.datasetsToReview = data;
           this.isLoadingDatasets = false;
           this.cdr.detectChanges();

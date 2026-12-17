@@ -1,9 +1,10 @@
-from passlib.context import CryptContext
+"""Re-export shim: password hashing now lives in the shared `violens_auth` package."""
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+from violens_auth.passwords import (  # noqa: F401
+    BCRYPT_MAX_PASSWORD_BYTES,
+    get_password_hash,
+    pwd_context,
+    verify_password,
+)
 
-def get_password_hash(password: str):
-    return pwd_context.hash(password[:72])
-
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return pwd_context.verify(plain_password[:72], hashed_password)
+__all__ = ["BCRYPT_MAX_PASSWORD_BYTES", "get_password_hash", "pwd_context", "verify_password"]

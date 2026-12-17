@@ -7,8 +7,6 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 
-from models.action import Action
-from services import videos_service
 from services.videos_service import VideosService
 
 
@@ -62,28 +60,28 @@ def test_parse_people_tracking_headers_missing():
     assert exc.value.status_code == 500
 
 
-def test_ensure_credits_raises():
-    service = make_service()
-    user = make_user(credits=1)
+def test_reserve_credits_raises_when_insufficient():
+    repo = Mock()
+    repo.deduct_credits_atomic = AsyncMock(return_value=None)
+    service = make_service(users_repository=repo)
     action = SimpleNamespace(credits=5)
 
     with pytest.raises(HTTPException) as exc:
-        run(service._ensure_credits(user, action))
+        run(service._reserve_credits(1, action))
 
     assert exc.value.status_code == 402
+    repo.deduct_credits_atomic.assert_awaited_once_with(1, 5)
 
 
-def test_deduct_credits_updates_user():
+def test_reserve_credits_succeeds():
     repo = Mock()
-    repo.add_user = AsyncMock(return_value=None)
+    repo.deduct_credits_atomic = AsyncMock(return_value=6)
     service = make_service(users_repository=repo)
-    user = make_user(credits=10)
     action = SimpleNamespace(credits=4)
 
-    run(service._deduct_credits(user, action))
+    run(service._reserve_credits(1, action))
 
-    assert user.credits == 6
-    repo.add_user.assert_awaited_once_with(user)
+    repo.deduct_credits_atomic.assert_awaited_once_with(1, 4)
 
 
 def test_get_inference_model_missing_id():
@@ -108,7 +106,8 @@ def test_classify_and_occlusion_success(monkeypatch):
     inference_action = SimpleNamespace(credits=2)
 
     users_repo.get_by_id = AsyncMock(return_value=db_user)
-    users_repo.add_user = AsyncMock(return_value=None)
+    users_repo.deduct_credits_atomic = AsyncMock(return_value=8)
+    users_repo.refund_credits_atomic = AsyncMock(return_value=None)
     videos_repo.get_by_id_for_classification = AsyncMock(return_value=video)
     actions_repo.get_inference_action_by_action_id = AsyncMock(return_value=inference_action)
     models_repo.get_by_id = AsyncMock(return_value=model_record)
@@ -133,7 +132,8 @@ def test_classify_and_occlusion_success(monkeypatch):
         }
         return temp_path, headers
 
-    monkeypatch.setattr(videos_service, "get_env_variable", lambda *_: "http://service")
+    monkeypatch.setenv("CLASSIFICATION_SERVICE_URL", "http://service")
+    monkeypatch.setenv("PEOPLE_TRACKING_SERVICE_URL", "http://service")
     monkeypatch.setattr(service, "_fetch_streamed_video", fake_fetch)
 
     try:
@@ -144,7 +144,8 @@ def test_classify_and_occlusion_success(monkeypatch):
 
     assert result.predicted_label == "1"
     assert result.confidence == 0.9
-    assert db_user.credits == 8
+    users_repo.deduct_credits_atomic.assert_awaited_once_with(1, 2)
+    users_repo.refund_credits_atomic.assert_not_awaited()
 
 
 def test_people_tracking_success(monkeypatch):
@@ -158,7 +159,8 @@ def test_people_tracking_success(monkeypatch):
     inference_action = SimpleNamespace(credits=3)
 
     users_repo.get_by_id = AsyncMock(return_value=db_user)
-    users_repo.add_user = AsyncMock(return_value=None)
+    users_repo.deduct_credits_atomic = AsyncMock(return_value=7)
+    users_repo.refund_credits_atomic = AsyncMock(return_value=None)
     videos_repo.get_by_id = AsyncMock(return_value=video)
     actions_repo.get_inference_action_by_action_id = AsyncMock(return_value=inference_action)
     history_repo.add_inference_history_classification = AsyncMock(return_value=None)
@@ -177,7 +179,8 @@ def test_people_tracking_success(monkeypatch):
         headers = {"x-tracked-people-count": "4"}
         return temp_path, headers
 
-    monkeypatch.setattr(videos_service, "get_env_variable", lambda *_: "http://service")
+    monkeypatch.setenv("CLASSIFICATION_SERVICE_URL", "http://service")
+    monkeypatch.setenv("PEOPLE_TRACKING_SERVICE_URL", "http://service")
     monkeypatch.setattr(service, "_fetch_streamed_video", fake_fetch)
 
     try:
@@ -188,5 +191,5 @@ def test_people_tracking_success(monkeypatch):
 
     assert result_path == temp_path
     assert tracked == 4
-    assert db_user.credits == 7
-
+    users_repo.deduct_credits_atomic.assert_awaited_once_with(1, 3)
+    users_repo.refund_credits_atomic.assert_not_awaited()

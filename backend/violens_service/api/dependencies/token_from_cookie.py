@@ -1,14 +1,17 @@
-from fastapi import HTTPException, Request, status
+"""Re-export shim: the session cookie now lives in the shared `violens_auth` package."""
 
-ACCESS_TOKEN_COOKIE = "access_token"
+from violens_auth.cookies import (  # noqa: F401
+    ACCESS_TOKEN_COOKIE,
+    clear_auth_cookie,
+    get_cookie_settings,
+    get_token_from_cookie,
+    set_auth_cookie,
+)
 
-
-def get_token_from_cookie(request: Request) -> str:
-    token = request.cookies.get(ACCESS_TOKEN_COOKIE)
-    if not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated.",
-        )
-    return token
-
+__all__ = [
+    "ACCESS_TOKEN_COOKIE",
+    "clear_auth_cookie",
+    "get_cookie_settings",
+    "get_token_from_cookie",
+    "set_auth_cookie",
+]

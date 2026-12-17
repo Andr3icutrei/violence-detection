@@ -1,9 +1,11 @@
 from datetime import datetime, timezone
 from typing import List
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.params import Depends
 from starlette.websockets import WebSocketState
+
+from helpers.jwt_helper import verify_access_token
 
 router = APIRouter(prefix="/users_ws", tags=["WebSocket"])
 
@@ -48,6 +50,16 @@ def get_users_updated() -> UserUpdatedWs:
 
 @router.websocket("/user-updated")
 async def user_role_updates_socket(websocket: WebSocket, user_role_ws: UserUpdatedWs = Depends(get_users_updated)):
+    token = websocket.cookies.get("access_token")
+    if not token:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    try:
+        verify_access_token(token)
+    except HTTPException:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
     await user_role_ws.connect(websocket)
     try:
         while True:

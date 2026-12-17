@@ -40,7 +40,7 @@ export class DatasetsPanel implements OnInit {
       .getDatasets(this.searchTerm, this.page, this.pageSize, 20, this.isOfficial)
       .subscribe((datasets) => {
         this.availableDatasets = datasets;
-        this.hasMore = datasets.length > this.pageSize;
+        this.hasMore = datasets.length >= this.pageSize;
         this.cdr.detectChanges();
       });
   }

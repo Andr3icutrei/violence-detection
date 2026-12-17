@@ -3,15 +3,17 @@ from contextlib import asynccontextmanager
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
-from fastapi.params import Depends
 from starlette.middleware.cors import CORSMiddleware
 from apscheduler.triggers.cron import CronTrigger
 
-from api.dependencies import get_users_service
 from api.routers import users_router, auth_router, videos_router, datasets_router, inference_actions_router, \
     inference_history_router, users_ws_router, datasets_ws_router, credits_router
+from api.routers.users_ws_router import get_users_updated
+from core.config import get_settings
+from core.database import SessionLocal
 from exception_handling.exception_handler import global_exception_handler
-from helpers.env_helper import get_env_variable
+from notifier.user_events_notifier import UserEventsNotifier
+from repositories.users_repository import UsersRepository
 from services.users_service import UsersService
 
 @asynccontextmanager
@@ -40,11 +42,7 @@ app.include_router(users_ws_router.router)
 app.include_router(datasets_ws_router.router)
 app.include_router(credits_router.router)
 
-origins = [
-    origin.strip()
-    for origin in get_env_variable("CORS_ALLOW_ORIGINS", "https://localhost:4200").split(",")
-    if origin.strip()
-]
+origins = get_settings().cors_allow_origins_list
 
 app.add_middleware(
     CORSMiddleware,
@@ -62,8 +60,12 @@ app.add_middleware(
 
 app.add_exception_handler(Exception, global_exception_handler)
 
-async def cron_wrapper(users_service: UsersService = Depends(get_users_service)):
-    await users_service.update_all_users_credits()
+async def cron_wrapper():
+    async with SessionLocal() as session:
+        users_repo = UsersRepository(session)
+        notifier = UserEventsNotifier(get_users_updated())
+        users_service = UsersService(users_repo, notifier)
+        await users_service.update_all_users_credits()
 
 @app.get("/")
 def root():

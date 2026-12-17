@@ -20,7 +20,8 @@ class UsersRepository:
         return result.scalars().first()
 
     async def get_by_email(self, email: str) -> User | None:
-        result = await self.db.execute(select(User).filter(User.email == email))
+        normalized = email.strip().lower()
+        result = await self.db.execute(select(User).filter(func.lower(User.email) == normalized))
         return result.scalars().first()
 
     async def create_user(self, user_create_data: CreateUserDto, hashed_password: str) -> User:
@@ -34,12 +35,12 @@ class UsersRepository:
                     detail=f"Error loading environment variables: {str(e)}"
                 )
             user = User(
-                email=user_create_data.email,
+                email=str(user_create_data.email).strip().lower(),
                 hashed_password=hashed_password,
                 credits=DEFAULT_CREDITS,
                 is_active=True,
                 is_account_verified=False,
-                is_admin=user_create_data.is_admin,
+                is_admin=False,  # never client-supplied; admin is granted by an admin only
                 auth_provider="local"
             )
             self.db.add(user)
@@ -61,7 +62,7 @@ class UsersRepository:
                     detail=f"Error loading environment variables: {str(e)}"
                 )
             user = User(
-                email=email,
+                email=email.strip().lower(),
                 hashed_password="",
                 credits=DEFAULT_CREDITS,
                 is_active=True,
@@ -85,7 +86,7 @@ class UsersRepository:
         query = select(User).where(User.is_banned == False)
         if search_term:
             query = query.where(User.email.ilike(f"%{search_term}%"))
-        query = query.offset(page * page_size).limit(page_size)
+        query = query.order_by(User.id.asc()).offset(page * page_size).limit(page_size)
         result = await self.db.execute(query)
         return list(result.scalars().all())
 
@@ -107,23 +108,47 @@ class UsersRepository:
             await self.db.rollback()
             raise e
 
+    async def deduct_credits_atomic(self, user_id: int, amount: int) -> int | None:
+        stmt = (
+            update(User)
+            .where(User.id == user_id, User.credits >= amount)
+            .values(credits=User.credits - amount)
+            .returning(User.credits)
+        )
+        try:
+            result = await self.db.execute(stmt)
+            remaining = result.scalar_one_or_none()
+            await self.db.commit()
+            return remaining
+        except SQLAlchemyError as e:
+            await self.db.rollback()
+            raise e
+
+    async def refund_credits_atomic(self, user_id: int, amount: int) -> None:
+        stmt = (
+            update(User)
+            .where(User.id == user_id)
+            .values(credits=User.credits + amount)
+        )
+        try:
+            await self.db.execute(stmt)
+            await self.db.commit()
+        except SQLAlchemyError as e:
+            await self.db.rollback()
+            raise e
+
     async def update_users_credits(self, users: List[User], credits_to_update: int) -> List[User]:
         if not users:
             return users
+        user_ids = [user.id for user in users]
         stmt = (
             update(User)
-            .where(User.id == bindparam("b_id"))
-            .values(credits=bindparam("new_credits"))
+            .where(User.id.in_(user_ids))
+            .values(credits=User.credits + credits_to_update)
         )
-        update_data = [
-            {"b_id": user.id, "new_credits": user.credits + credits_to_update} 
-            for user in users
-        ]
         try:
-            await self.db.execute(stmt, update_data)
+            await self.db.execute(stmt)
             await self.db.commit()
-            for user in users:
-                await self.db.refresh(user)
         except SQLAlchemyError as e:
             await self.db.rollback()
             raise e
@@ -141,7 +166,7 @@ class UsersRepository:
         query = select(func.count()).select_from(User).where(
             or_(
                 User.is_active == False,
-                User.is_banned == False
+                User.is_banned == True
             )
         )
         result = await self.db.execute(query)

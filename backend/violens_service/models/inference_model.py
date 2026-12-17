@@ -1,16 +1,18 @@
+from typing import TYPE_CHECKING, List
+
 from sqlalchemy import String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from typing import TYPE_CHECKING, List
+
+from core.database import Base
 
 if TYPE_CHECKING:
     from .dataset import Dataset
-    from core.database import Base
+
 
 class InferenceModel(Base):
     __tablename__ = "inference_models"
 
-    id: Mapped[int] = mapped_column(primary_key=True, index=True)
-
+    id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     path: Mapped[str] = mapped_column(String(255), nullable=False)
 

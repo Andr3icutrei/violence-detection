@@ -265,6 +265,7 @@ export class EditDatasetItem implements OnInit, OnDestroy {
         this.cdr.detectChanges();
       },
       error: (error: HttpErrorResponse) => {
+        this.isSubmitted = false;
         this.isSubmitSuccessful = false;
         if (error.status === 400) {
           this.submitMessage = 'edit-dataset.invalid-videos-error';
@@ -279,7 +280,6 @@ export class EditDatasetItem implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.datasetUpdatedService.disconnect();
     this.datasetUpdatedSubscription.unsubscribe();
     this.formChangesSubscription.unsubscribe();
   }

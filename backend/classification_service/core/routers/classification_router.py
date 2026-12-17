@@ -38,14 +38,16 @@ def _media_type_for_path(file_path: str) -> str:
 async def inference_video(
     video_path: str,
     inference_model_path: str,
+    background_tasks: BackgroundTasks,
     inference_model_kind: str | None = None,
     videos_service: ClassificationService = Depends(get_classification_service),
 ) -> ClassificationResponseDto:
-    inference_result, _ = await videos_service.classify_and_occlusion_video(
+    inference_result, temp_video_path = await videos_service.classify_and_occlusion_video(
         video_path,
         inference_model_path,
         inference_model_kind,
     )
+    background_tasks.add_task(_cleanup_temp_file, temp_video_path)
     return inference_result
 
 @router.get("/classify_video", status_code=HTTP_200_OK)

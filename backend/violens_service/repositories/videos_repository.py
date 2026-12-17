@@ -29,7 +29,8 @@ class VideosRepository:
         query = (
             select(Video)
             .join(Video.dataset)
-            .join(Dataset.inference_model)
+            .outerjoin(Dataset.inference_model)
+            .where(Dataset.deleted_at.is_(None))
             .options(
                 contains_eager(Video.dataset)
                 .contains_eager(Dataset.inference_model)

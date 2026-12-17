@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { DatasetResponseDto } from '../../core/api/models/dataset-response-dto';
-import { environment } from '../../../environments/environment.development';
+import { environment } from '../../../environments/environment';
 import { DatasetStatus } from '../../core/api/models/dataset-status';
 import { DatasetToReviewResponseDto } from '../../core/api/models/dataset-to-review-response-dto';
 import { DatasetWithVideosResponseDto } from '../../core/api/models/dataset-with-videos-response-dto';

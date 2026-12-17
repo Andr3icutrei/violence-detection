@@ -1,4 +1,4 @@
-export const domain = 'configure-enzyme-nominated-managers.trycloudflare.com';
+export const domain = 'localhost:8000';
 
 export const environment = {
   production: false,

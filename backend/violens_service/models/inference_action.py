@@ -1,12 +1,10 @@
-from typing import TYPE_CHECKING
-
 from sqlalchemy import BigInteger, Integer, CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
-if TYPE_CHECKING:
-    from models.action import Action
-    from core.database import Base
+from core.database import Base
+from models.action import Action
+
 
 class ActionIntType(TypeDecorator):
     impl = Integer
@@ -32,10 +30,11 @@ class ActionIntType(TypeDecorator):
 class InferenceAction(Base):
     __tablename__ = "inference_actions"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     action_id: Mapped[Action] = mapped_column(ActionIntType(), nullable=False, unique=True)
     credits: Mapped[int] = mapped_column(Integer, nullable=False)
 
     __table_args__ = (
-        CheckConstraint("action_id <> 0", name="inference_actions_action_id_check"),
+        CheckConstraint("action_id IN (10, 20)", name="inference_actions_action_id_check"),
+        CheckConstraint("credits >= 0", name="inference_actions_credits_nonneg_check"),
     )

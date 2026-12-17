@@ -51,11 +51,16 @@ export class UsersTable {
   }
 
   public confirmBan(banReason: string): void {
-    if (!this.userToBan) return;
-    if (this.banReason) return;
+    if (!this.userToBan || !banReason?.trim()) return;
 
-    this.usersService.banUser(this.userToBan.id, banReason).subscribe({});
-    this.closeBanModal();
-    this.onUserChanged.emit();
+    this.usersService.banUser(this.userToBan.id, banReason.trim()).subscribe({
+      next: () => {
+        this.closeBanModal();
+        this.onUserChanged.emit();
+      },
+      error: (err) => {
+        console.error('Failed to ban user:', err);
+      },
+    });
   }
 }

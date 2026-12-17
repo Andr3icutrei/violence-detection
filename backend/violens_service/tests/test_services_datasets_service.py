@@ -157,8 +157,8 @@ def test_run_model_validation_treats_numeric_one_as_violent(monkeypatch):
             return {"predicted_label": "1"}
 
     monkeypatch.setattr(datasets_service, "ClassificationClient", lambda *_args, **_kwargs: DummyClassificationClient())
-    monkeypatch.setattr(datasets_service, "get_env_variable", lambda *_args, **_kwargs: "http://classification")
-    monkeypatch.setattr(datasets_service, "get_env_float", lambda *_args, **_kwargs: 1.0)
+    monkeypatch.setenv("CLASSIFICATION_SERVICE_URL", "http://classification")
+    monkeypatch.setenv("CLASSIFICATION_REQUEST_TIMEOUT_SECONDS", "1.0")
 
     counts = run(service._run_model_validation(model_record, videos_to_validate, review_video_map))
 

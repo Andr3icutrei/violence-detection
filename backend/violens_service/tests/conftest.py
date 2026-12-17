@@ -1,9 +1,35 @@
 import os
+import sys
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.fakes import (
+# `violens_service` imports without a package prefix (`from services... import ...`) and
+# now also depends on the sibling `violens_auth` package. Both are put on the path here so
+# the suite runs identically from the repo root (CI) and from inside the service directory.
+_SERVICE_DIR = Path(__file__).resolve().parents[1]
+_BACKEND_DIR = _SERVICE_DIR.parent
+for _path in (_SERVICE_DIR, _BACKEND_DIR / "violens_auth"):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
+
+# Must precede the `tests.fakes` import below: it pulls in `models` -> `core.database`,
+# which builds the engine at import time. Keep in sync with what `import main` requires —
+# the session cookie is Ed25519 now, so the suite installs a throwaway keypair rather
+# than a shared secret (see tests/keys.py).
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://user:pass@localhost/db")
+os.environ.setdefault("MAIL_USERNAME", "test@example.com")
+os.environ.setdefault("MAIL_PASSWORD", "password")
+os.environ.setdefault("SECRET_JWT_EMAIL", "test-email-secret")
+os.environ.setdefault("SECRET_JWT_RESET_PASSWORD", "test-reset-secret")
+os.environ.setdefault("JWT_ALGORITHM", "HS256")
+
+from tests.keys import install as _install_test_keys  # noqa: E402
+
+_install_test_keys()
+
+from tests.fakes import (  # noqa: E402
     FakeAuthService,
     FakeCreditsService,
     FakeDatasetsService,
@@ -15,9 +41,15 @@ from tests.fakes import (
 )
 
 
-os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://user:pass@localhost/db")
-os.environ.setdefault("MAIL_USERNAME", "test@example.com")
-os.environ.setdefault("MAIL_PASSWORD", "password")
+@pytest.fixture(autouse=True)
+def reset_settings_cache():
+    """`get_settings()` is cached, so a test that changes the environment must not
+    leak its Settings instance into the next one."""
+    from core.config import get_settings
+
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture()
@@ -52,4 +84,3 @@ def app():
 def client(app):
     with TestClient(app) as client_instance:
         yield client_instance
-

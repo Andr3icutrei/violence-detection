@@ -8,6 +8,10 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /code/app
 
+# Shared auth package; requirements.txt installs it as `-e ../violens_auth`,
+# resolved against this WORKDIR.
+COPY ./violens_auth /code/violens_auth
+
 COPY ./violens_service/requirements.txt ./requirements.txt
 
 RUN pip install --no-cache-dir --upgrade -r ./requirements.txt

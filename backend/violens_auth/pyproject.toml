@@ -1,0 +1,22 @@
+[project]
+name = "violens-auth"
+version = "0.1.0"
+description = "Authentication primitives shared by the Violens backend services."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "passlib>=1.7.4",
+    "bcrypt>=4.0",
+    "pydantic>=2.9",
+    "PyJWT[crypto]>=2.9",
+    "python-dotenv>=1.0",
+    "starlette>=0.41",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["violens_auth*"]

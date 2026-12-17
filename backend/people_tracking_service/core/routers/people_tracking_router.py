@@ -27,9 +27,11 @@ def _media_type_for_path(file_path: str) -> str:
 @router.get("", response_model=PeopleTrackingResponseDto, status_code=HTTP_200_OK)
 async def inference_video(
     video_path: str,
+    background_tasks: BackgroundTasks,
     people_tracking_service: PeopleTrackingService = Depends(get_classification_service),
 ) -> PeopleTrackingResponseDto:
-    overlay_video_path, people_tracked, _ = await people_tracking_service.people_tracking(video_path)
+    overlay_video_path, people_tracked, temp_video_path = await people_tracking_service.people_tracking(video_path)
+    background_tasks.add_task(_cleanup_temp_file, temp_video_path)
     return PeopleTrackingResponseDto(
         video_path=overlay_video_path,
         people_tracked=str(people_tracked)

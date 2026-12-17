@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { environment } from '../../../environments/environment.development';
+import { environment } from '../../../environments/environment';
 import { Observable } from 'rxjs';
 import { UserResponseDto } from '../../core/api/models/user-response-dto';
 import { UsersStatsResponseDto } from '../../core/api/models/users-stats-response-dto';
@@ -54,11 +54,10 @@ export class UsersService {
   }
 
   public resetPassword(token: string, newPassword: string): Observable<UserResponseDto> {
-    const params: HttpParams = new HttpParams()
-      .set('token', token)
-      .set('newPassword', newPassword);
-
-    return this.httpClient.patch<UserResponseDto>(environment.apiUrl + 'users/reset_password', null, { params },);
+    return this.httpClient.patch<UserResponseDto>(
+      environment.apiUrl + 'users/reset_password',
+      { token, newPassword },
+    );
   }
 
   public getTopbarInformation(): Observable<UserResponseDto> {

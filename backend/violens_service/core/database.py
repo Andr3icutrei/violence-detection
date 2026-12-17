@@ -1,11 +1,21 @@
 from dotenv import load_dotenv
 import os
 from typing import AsyncGenerator
+from sqlalchemy import MetaData
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
+NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+
 class Base(DeclarativeBase):
-    pass
+    metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 load_dotenv()
 
@@ -20,12 +30,13 @@ def _build_async_database_url(database_url: str) -> str:
 
 
 DATABASE_URL = os.getenv("DATABASE_URL")
-ASYNC_DATABASE_URL = _build_async_database_url(DATABASE_URL)
 
 if DATABASE_URL is None:
     raise ValueError("DATABASE_URL environment variable is not set")
 
-engine_kwargs = {}
+ASYNC_DATABASE_URL = _build_async_database_url(DATABASE_URL)
+
+engine_kwargs = {"pool_pre_ping": True}
 if "asyncpg" in ASYNC_DATABASE_URL:
     engine_kwargs["connect_args"] = {"statement_cache_size": 0}
 
@@ -36,5 +47,8 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
     db: AsyncSession = SessionLocal()
     try:
         yield db
+    except Exception:
+        await db.rollback()
+        raise
     finally:
         await db.close()

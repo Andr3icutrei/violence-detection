@@ -93,7 +93,7 @@ export class LoginForm implements OnInit {
             },
             error: (err: HttpErrorResponse) => {
               if (err.status === 403) {
-                if (err.error.detail.error_code === 'ACCOUNT_BANNED') {
+                if (err.error?.detail?.error_code === 'ACCOUNT_BANNED') {
                   this.form.setErrors({ accountBanned: true });
                 } else {
                   this.form.setErrors({ accountNotVerified: true });
@@ -144,21 +144,17 @@ export class LoginForm implements OnInit {
     this.form.markAsPristine();
 
     this.authService.login(email, password).subscribe({
-      next: (data: UserResponseDto) => {
+      next: (_data: UserResponseDto) => {
+        this.isSubmitted = false;
+        this.form.setErrors(null);
         this.router.navigate(['dashboard']);
-        setTimeout(() => {
-          this.isSubmitted = false;
-          this.form.setErrors(null);
-          this.form.updateValueAndValidity({ emitEvent: false });
-          this.cdr.detectChanges();
-        }, 5000);
       },
       error: (err: HttpErrorResponse) => {
         if (err.status === 401) {
           this.form.setErrors({ invalidCredentials: true });
         } else if (err.status === 403) {
-          if (err.error.detail.error_code === 'ACCOUNT_BANNED') {
-            this.form.setErrors({ accountBanned: false });
+          if (err.error?.detail?.error_code === 'ACCOUNT_BANNED') {
+            this.form.setErrors({ accountBanned: true });
           } else {
             this.form.setErrors({ accountNotVerified: true });
           }

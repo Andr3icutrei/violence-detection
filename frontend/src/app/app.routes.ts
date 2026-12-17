@@ -48,8 +48,8 @@ export const routes: Routes = [
     component: MainLayout,
     canActivate: [authGuard],
     children: [
-      { path: 'dashboard', component: DashboardPage, canActivate: [authGuard] },
-      { path: 'inference', component: InferencePage, canActivate: [authGuard] },
+      { path: 'dashboard', component: DashboardPage },
+      { path: 'inference', component: InferencePage },
       {
         path: 'review-datasets',
         component: ReviewDatasetsPage,
@@ -71,7 +71,6 @@ export const routes: Routes = [
       {
         path: 'datasets',
         component: DatasetsPage,
-        canActivate: [authGuard],
       }
     ],
   }, // data: { role: 'admin' } for admins

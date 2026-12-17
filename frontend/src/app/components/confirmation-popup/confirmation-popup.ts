@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 
 @Component({
   selector: 'app-confirmation-popup',
+  standalone: true,
   imports: [TranslatePipe, FormsModule],
   templateUrl: './confirmation-popup.html',
   styleUrl: './confirmation-popup.css',

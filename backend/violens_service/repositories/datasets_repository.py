@@ -141,7 +141,8 @@ class DatasetsRepository:
         return dataset
 
     async def delete(self, dataset: Dataset) -> None:
-        dataset.deleted_at = date.today()
+        from datetime import datetime, timezone
+        dataset.deleted_at = datetime.now(timezone.utc)
         self.db.add(dataset)
         await self.db.commit()
         await self.db.refresh(dataset)

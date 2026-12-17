@@ -5,6 +5,7 @@ from fastapi import HTTPException, status
 from fastapi_mail import ConnectionConfig
 import jwt
 
+from core.config import get_settings
 from core.security import get_password_hash
 from helpers.env_helper import get_env_variable
 from notifier.user_events_notifier import UserEventsNotifier
@@ -12,7 +13,13 @@ from schemas.users_schema import CreateUserDto, UserResponseDto, UsersStatsRespo
 from repositories.users_repository import UsersRepository
 from models.user import User
 from helpers.email_helper import send_registration_email, send_reset_password_email, send_user_ban_email
-from helpers.jwt_helper import create_jwt_token, decode_jwt_token, decode_jwt_token_without_exp_check, decode_jwt_token_reset_password
+from helpers.jwt_helper import (
+    create_jwt_token,
+    create_jwt_token_with_secret,
+    decode_jwt_token,
+    decode_jwt_token_without_exp_check,
+    decode_jwt_token_reset_password,
+)
 
 class UsersService:
     def __init__(self,
@@ -22,8 +29,19 @@ class UsersService:
         self.users_repository = users_repository
         self.notifier = notifier
 
+    def _reset_password_secret(self, user: User) -> str:
+        if user.auth_provider != "local" or not user.hashed_password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Password reset is not available for external sign-in accounts.",
+            )
+        base_secret = get_settings().require("secret_jwt_reset_password")
+        return f"{base_secret}:{user.hashed_password}"
+
     async def create_user(self, user_create_data: CreateUserDto, conf: ConnectionConfig) -> User:
-        db_user: User | None = await self.users_repository.get_by_email(user_create_data.email)
+        normalized_email = str(user_create_data.email).strip().lower()
+        user_create_data.email = normalized_email
+        db_user: User | None = await self.users_repository.get_by_email(normalized_email)
         if db_user:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -146,7 +164,7 @@ class UsersService:
         return user_to_verify
 
     async def send_reset_password_email(self, email: str, conf: ConnectionConfig) -> User:
-        user: User | None = await self.users_repository.get_by_email(email=email)
+        user: User | None = await self.users_repository.get_by_email(email=email.strip().lower())
         if user is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -168,12 +186,12 @@ class UsersService:
                     "message": "Account is banned. Please contact support for more information.",
                 },
             )
+        dynamic_secret = self._reset_password_secret(user)
         reset_password_token_payload = {
             "sub": str(user.id),
             "email": user.email,
         }
-        dynamic_secret = f"SECRET_JWT_RESET_PASSWORD_{user.hashed_password}"
-        reset_password_token = create_jwt_token(
+        reset_password_token = create_jwt_token_with_secret(
             reset_password_token_payload,
             dynamic_secret,
             expires=15
@@ -196,20 +214,36 @@ class UsersService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Token payload is missing the email"
             )
-        user_to_reset_password: User | None = await self.users_repository.get_by_email(email=email)
+        user_to_reset_password: User | None = await self.users_repository.get_by_email(email=str(email).strip().lower())
         if user_to_reset_password is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="User with the provided email does not exist"
             )
-        decoded_jwt_token: dict = decode_jwt_token_reset_password(token, f"SECRET_JWT_RESET_PASSWORD_{user_to_reset_password.hashed_password}")
+        if user_to_reset_password.is_banned:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "ACCOUNT_BANNED",
+                    "message": "Account is banned. Please contact support for more information.",
+                },
+            )
+        dynamic_secret = self._reset_password_secret(user_to_reset_password)
+        decode_jwt_token_reset_password(token, dynamic_secret)
         try:
             user_to_reset_password.hashed_password = get_password_hash(new_password)
             await self.users_repository.save_changes(user_to_reset_password)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Error resetting password: {str(e)}"
+                detail="Error resetting password",
             ) from e
         return user_to_reset_password
 
@@ -227,16 +261,19 @@ class UsersService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Token payload is missing the email"
             )
-        user: User | None = await self.users_repository.get_by_email(email=email)
+        user: User | None = await self.users_repository.get_by_email(email=str(email).strip().lower())
         if user is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="User with the provided email does not exist"
             )
+        if user.is_banned or user.auth_provider != "local" or not user.hashed_password:
+            return False
         try:
-            decode_jwt_token_reset_password(token, f"SECRET_JWT_RESET_PASSWORD_{user.hashed_password}")
+            dynamic_secret = self._reset_password_secret(user)
+            decode_jwt_token_reset_password(token, dynamic_secret)
             return True
-        except PyJWTError:
+        except (PyJWTError, HTTPException):
             return False
 
     async def update_all_users_credits(self) -> None:

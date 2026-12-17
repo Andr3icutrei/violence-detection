@@ -15,7 +15,7 @@ def test_verify_account(client):
 def test_reset_password(client):
     response = client.patch(
         "/users/reset_password",
-        params={"token": "token", "newPassword": "newpass"},
+        json={"token": "token", "newPassword": "newpass"},
     )
     assert response.status_code == 200
 

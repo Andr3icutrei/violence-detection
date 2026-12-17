@@ -5,10 +5,10 @@ from fastapi import HTTPException
 from fastapi_mail import ConnectionConfig
 from starlette import status
 
+from core.config import get_settings
 from helpers.bucket_helper import create_unofficial_dataset_bucket, get_presigned_url, delete_dataset_videos, \
     get_used_storage_gb, upload_inference_model, delete_inference_model_object, delete_dataset_video_objects
 from helpers.classification_label_helper import is_violent_label
-from helpers.env_helper import get_env_variable, get_env_float
 from helpers.email_helper import send_dataset_approval_mail, send_dataset_rejection_mail
 from models import Dataset, User, InferenceModel
 from models.dataset_status import DatasetStatus
@@ -219,12 +219,23 @@ class DatasetsService:
                 inference_model_id=model_record.id,
                 is_official=is_official,
             )
+        except HTTPException:
+            await self._cleanup_inference_model_record(model_record)
+            try:
+                await delete_dataset_videos(create_dataset_dto.name)
+            except Exception:
+                pass
+            raise
         except Exception as e:
             await self._cleanup_inference_model_record(model_record)
+            try:
+                await delete_dataset_videos(create_dataset_dto.name)
+            except Exception:
+                pass
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to create dataset: {str(e)}"
-            )
+                detail="Failed to create dataset."
+            ) from e
 
     async def _cleanup_inference_model_record(self, model_record: InferenceModel | None) -> None:
         if model_record is None:
@@ -273,11 +284,14 @@ class DatasetsService:
         videos_to_validate: list,
         review_video_map: dict,
     ) -> ConfusionMatrixCounts:
-        classification_url: str = get_env_variable("CLASSIFICATION_SERVICE_URL")
-        timeout_seconds = get_env_float("CLASSIFICATION_REQUEST_TIMEOUT_SECONDS", 500.0)
+        settings = get_settings()
         counts = ConfusionMatrixCounts()
 
-        async with ClassificationClient(classification_url, timeout_seconds) as client:
+        async with ClassificationClient(
+            settings.require("classification_service_url"),
+            settings.classification_request_timeout_seconds,
+            verify_ssl=settings.internal_http_verify,
+        ) as client:
             for db_video in videos_to_validate:
                 review_video_dto = get_review_video_or_raise(review_video_map, db_video.id, "validation")
                 try:
@@ -364,6 +378,7 @@ class DatasetsService:
             dataset.videos.remove(video)
             await self.videos_repository.delete(video)
         inference_model_id = dataset.inference_model_id
+        dataset.inference_model_id = None
         await self.datasets_repository.delete(dataset)
         if inference_model_id:
             await self._delete_inference_model_if_unassigned(inference_model_id)
@@ -377,19 +392,23 @@ class DatasetsService:
                 detail="Dataset not found."
             )
         try:
+            dataset_name = dataset.name
             inference_model_id = dataset.inference_model_id
-            await delete_dataset_videos(dataset.name)
             for video in list(dataset.videos):
                 dataset.videos.remove(video)
                 await self.videos_repository.delete(video)
+            dataset.inference_model_id = None
             await self.datasets_repository.delete(dataset)
+            await delete_dataset_videos(dataset_name)
             if inference_model_id:
                 await self._delete_inference_model_if_unassigned(inference_model_id)
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to delete dataset videos or dataset record: {str(e)}"
-            )
+                detail="Failed to delete dataset videos or dataset record."
+            ) from e
 
     async def edit_dataset(self, dataset_id: int, videos: List[ReviewVideoRequestDto], excluded_video_ids: List[int] | None = None) -> Dataset:
         dataset: Dataset | None = await self.datasets_repository.get_by_id_with_videos(dataset_id)
@@ -413,11 +432,11 @@ class DatasetsService:
                 continue
             review_video_dto = get_review_video_or_raise(review_video_map, video.id, "edit")
             video.is_violent = review_video_dto.is_violent
-            await self.videos_repository.save(video)
         if excluded_ids:
             await self._exclude_videos(dataset, list(excluded_ids))
+        saved = await self.datasets_repository.save(dataset)
         await self.notifier.broadcast_dataset_updated(dataset_id=dataset.id)
-        return await self.datasets_repository.save(dataset)
+        return saved
 
     async def validate_dataset_model(self, dataset_id: int, videos: List[ReviewVideoRequestDto], excluded_video_ids: List[int] | None = None) -> ValidateModelResponseDto:
         dataset = await self._get_dataset_or_404(dataset_id)
@@ -431,11 +450,11 @@ class DatasetsService:
             return
         dataset_video_map = {v.id: v for v in dataset.videos}
         object_keys = [dataset_video_map[video_id].path for video_id in excluded_video_ids]
-        await delete_dataset_video_objects(object_keys)
         for video_id in excluded_video_ids:
             video = dataset_video_map[video_id]
             dataset.videos.remove(video)
             await self.videos_repository.delete(video)
+        await delete_dataset_video_objects(object_keys)
 
     async def _delete_inference_model_if_unassigned(self, inference_model_id: int) -> None:
         if not inference_model_id:

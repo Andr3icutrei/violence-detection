@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import logging
 from pathlib import Path
 from typing import Optional
@@ -25,7 +26,7 @@ YOLO_SAMPLE_COUNT: int = 10
 MIN_VIDEO_FRAMES: int = 5
 VIDEO_EXTENSIONS: tuple[str, ...] = ("*.mp4", "*.avi", "*.mov", "*.mpg")
 OUTPUT_FPS: float = 25.0
-YOLO_MODEL_PATH: Path = Path("../training_ai4risk_x3dL_binary/yolov8m.pt")
+YOLO_MODEL_PATH: Path = Path("../training_ai4risk_x3dL_binary/yolov26m.pt")
 
 FrameArray = np.ndarray
 BoundingBox = tuple[int, int, int, int]
@@ -84,6 +85,23 @@ def get_motion_bbox(frames: list[FrameArray], threshold: int = MOTION_THRESHOLD)
     y2: int = int(min(image_height, max_y + PADDING_PIXELS))
 
     return x1, y1, x2 - x1, y2 - y1
+
+
+def get_motion_masks(
+    frames: list[FrameArray],
+    frame_index: int,
+    threshold: int = MOTION_THRESHOLD,
+) -> tuple[FrameArray, FrameArray, FrameArray]:
+    """Returns the denoised reference, thresholded motion, and dilated motion masks."""
+
+    first_gray: FrameArray = cv2.cvtColor(frames[0], cv2.COLOR_BGR2GRAY)
+    denoised_reference: FrameArray = cv2.GaussianBlur(first_gray, (21, 21), 0)
+    current_gray: FrameArray = cv2.cvtColor(frames[frame_index], cv2.COLOR_BGR2GRAY)
+    current_gray = cv2.GaussianBlur(current_gray, (21, 21), 0)
+    frame_delta: FrameArray = cv2.absdiff(denoised_reference, current_gray)
+    threshold_frame: FrameArray = cv2.threshold(frame_delta, threshold, 255, cv2.THRESH_BINARY)[1]
+    dilated_frame: FrameArray = cv2.dilate(threshold_frame, None, iterations=2)
+    return denoised_reference, threshold_frame, dilated_frame
 
 
 def get_person_bbox_yolo(frames: list[FrameArray], model: YOLO) -> Optional[BoundingBox]:
@@ -245,12 +263,122 @@ def write_processed_video(output_path: Path, frames: list[FrameArray], bbox: Bou
     writer.release()
 
 
+def draw_bbox(frame: FrameArray, bbox: Optional[BoundingBox], color: tuple[int, int, int], label: str) -> FrameArray:
+    """Draws a labeled bounding box without modifying the source frame."""
+
+    result: FrameArray = frame.copy()
+    if bbox is None:
+        return result
+
+    x: int
+    y: int
+    width: int
+    height: int
+    x, y, width, height = bbox
+    cv2.rectangle(result, (x, y), (x + width, y + height), color, 3)
+    cv2.putText(result, label, (x, max(30, y - 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
+    return result
+
+
+def save_preprocessing_stages(
+    video_path: Path,
+    output_dir: Path,
+    yolo_model: YOLO,
+    frame_index: Optional[int] = None,
+) -> None:
+    """Saves the same video frame at each stage of the hybrid preprocessing pipeline."""
+
+    frames: list[FrameArray] = read_video_frames(video_path)
+    if len(frames) < MIN_VIDEO_FRAMES:
+        raise ValueError(f"Video must contain at least {MIN_VIDEO_FRAMES} frames: {video_path}")
+
+    sampled_motion_indices: list[int] = list(range(1, len(frames), MOTION_FRAME_STEP))
+    default_index: int = sampled_motion_indices[len(sampled_motion_indices) // 2]
+    selected_index: int = default_index if frame_index is None else frame_index
+    if not 0 <= selected_index < len(frames):
+        raise ValueError(f"frame-index must be between 0 and {len(frames) - 1}")
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    selected_frame: FrameArray = frames[selected_index]
+    reference, threshold_mask, dilated_mask = get_motion_masks(frames, selected_index)
+    person_bbox: Optional[BoundingBox] = get_person_bbox_yolo(frames, yolo_model)
+    motion_bbox: Optional[BoundingBox] = get_motion_bbox(frames)
+    final_bbox: BoundingBox = get_smart_bbox(frames, yolo_model)
+
+    stages: list[tuple[str, FrameArray]] = [
+        ("01_original", selected_frame),
+        ("02_gaussian_denoised_reference", reference),
+        ("03_motion_threshold", threshold_mask),
+        ("04_motion_dilation", dilated_mask),
+        ("05_motion_bbox", draw_bbox(selected_frame, motion_bbox, (0, 165, 255), "motion")),
+        ("06_person_bbox", draw_bbox(selected_frame, person_bbox, (0, 255, 0), "person")),
+        (
+            "07_selected_bbox",
+            draw_bbox(
+                selected_frame,
+                final_bbox,
+                (255, 0, 0),
+                "person fallback" if person_bbox is None else "person selected",
+            ),
+        ),
+        ("08_final_crop", process_frame(selected_frame, final_bbox, TARGET_SIZE)),
+    ]
+
+    for stage_name, stage_frame in stages:
+        output_path: Path = output_dir / f"{stage_name}.png"
+        if not cv2.imwrite(str(output_path), stage_frame):
+            raise OSError(f"Could not write preprocessing stage: {output_path}")
+
+    logger.info(
+        "Saved %d preprocessing stages for frame %d to %s",
+        len(stages),
+        selected_index,
+        output_dir,
+    )
+
+
+def parse_arguments() -> argparse.Namespace:
+    """Parses optional single-video visualization arguments."""
+
+    parser = argparse.ArgumentParser(description="Preprocess AI4RiSK videos.")
+    parser.add_argument(
+        "--video",
+        type=Path,
+        help="Process one video and save one PNG for every preprocessing stage.",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("preprocessing_stages"),
+        help="Directory for single-video stage images.",
+    )
+    parser.add_argument(
+        "--frame-index",
+        type=int,
+        help="Frame to visualize; defaults to the middle frame.",
+    )
+    parser.add_argument(
+        "--model",
+        type=Path,
+        default=YOLO_MODEL_PATH,
+        help=f"YOLO model path (default: {YOLO_MODEL_PATH}).",
+    )
+    return parser.parse_args()
+
+
 def main() -> None:
     """Preprocesses the AI4RiSK dataset into cropped and resized videos."""
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
-    yolo_model: YOLO = YOLO(str(YOLO_MODEL_PATH))
+    arguments: argparse.Namespace = parse_arguments()
+    model_path: Path = arguments.model
+    yolo_model: YOLO = YOLO(str(model_path))
+
+    if arguments.video is not None:
+        save_preprocessing_stages(arguments.video, arguments.output_dir, yolo_model, arguments.frame_index)
+        return
+
     input_path: Path = Path(INPUT_ROOT)
     all_files: list[Path] = []
 

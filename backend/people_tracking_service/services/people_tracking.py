@@ -1,3 +1,4 @@
+import asyncio
 import os
 import tempfile
 
@@ -10,6 +11,8 @@ from helpers.bucket_helper import download_object_to_file
 
 from helpers.inference_helper import run_people_tracking
 from services.inference_runtime import InferenceRuntime
+
+_GPU_SEMAPHORE = asyncio.Semaphore(1)
 
 
 class PeopleTrackingService:
@@ -29,16 +32,23 @@ class PeopleTrackingService:
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Video file not found in storage."
                 )
-            overlay_video_path, people_tracked = run_people_tracking(
-                temp_video_path,
-                self.inference_runtime.yolo_model
-            )
+            async with _GPU_SEMAPHORE:
+                overlay_video_path, people_tracked = await asyncio.to_thread(
+                    run_people_tracking,
+                    temp_video_path,
+                    self.inference_runtime.yolo_model,
+                )
             return overlay_video_path, people_tracked, temp_video_path
+        except HTTPException:
+            for path in (overlay_video_path, temp_video_path):
+                if path and os.path.exists(path):
+                    os.remove(path)
+            raise
         except Exception as e:
             for path in (overlay_video_path, temp_video_path):
                 if path and os.path.exists(path):
                     os.remove(path)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"An error occurred during people tracking: {str(e)}"
-            )
+                detail="An error occurred during people tracking."
+            ) from e

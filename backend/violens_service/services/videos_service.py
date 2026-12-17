@@ -8,8 +8,8 @@ import httpx
 from fastapi import HTTPException
 from starlette import status
 
+from core.config import get_settings
 from helpers.bucket_helper import get_presigned_url
-from helpers.env_helper import get_env_variable
 
 from models import Video, InferenceHistory, User, InferenceModel
 from models.action import Action
@@ -98,22 +98,19 @@ class VideosService:
             )
         return video
 
-    async def _ensure_credits(self, user: User, action: InferenceAction) -> None:
-        if user.credits - action.credits < 0:
+    async def _reserve_credits(self, user_id: int, action: InferenceAction) -> None:
+        remaining = await self.users_repository.deduct_credits_atomic(user_id, action.credits)
+        if remaining is None:
             raise HTTPException(
                 status_code=status.HTTP_402_PAYMENT_REQUIRED,
                 detail="Not enough credits to perform this action."
             )
 
-    async def _deduct_credits(self, user: User, action: InferenceAction) -> None:
-        user.credits = user.credits - action.credits
+    async def _refund_credits(self, user_id: int, action: InferenceAction) -> None:
         try:
-            await self.users_repository.add_user(user)
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Error while updating user credits: {str(e)}"
-            ) from e
+            await self.users_repository.refund_credits_atomic(user_id, action.credits)
+        except Exception:
+            pass
 
     @staticmethod
     async def _raise_for_non_200(response: httpx.Response) -> None:
@@ -161,7 +158,7 @@ class VideosService:
         params: dict[str, str],
         timeout_seconds: float,
     ) -> tuple[str, dict[str, str]]:
-        async with httpx.AsyncClient(verify=False) as client:
+        async with httpx.AsyncClient(verify=get_settings().internal_http_verify) as client:
             async with client.stream(
                 "GET",
                 url,
@@ -208,7 +205,7 @@ class VideosService:
             credits_used=inference_action.credits
         )
         inference_classification = InferenceHistoryClassification(
-            ground_truth=video.is_violent,
+            ground_truth=int(video.is_violent) if video.is_violent is not None else None,
             prediction=int(predicted_label),
             inference_history=inference_entry
         )
@@ -251,28 +248,30 @@ class VideosService:
     async def classify_and_occlusion_video(self, video_id: int, current_user: User) -> InferenceVideoResult:
         overlay_video_path: str | None = None
         should_cleanup = True
-        db_user = await self._get_user_or_404(current_user.id)
+        credits_reserved = False
+        await self._get_user_or_404(current_user.id)
         inference_action = await self._get_inference_action(Action.CLASSIFICATION)
-        await self._ensure_credits(db_user, inference_action)
         video = await self._get_video_or_404(video_id, for_classification=True)
         model_record = await self._get_inference_model_or_500(video)
+        await self._reserve_credits(current_user.id, inference_action)
+        credits_reserved = True
 
         try:
-            classification_url: str = get_env_variable("CLASSIFICATION_SERVICE_URL")
+            settings = get_settings()
             overlay_video_path, headers = await self._fetch_streamed_video(
-                f"{classification_url}/classification/classify_video_gradcam_stream",
+                f"{settings.require('classification_service_url')}/classification/classify_video_gradcam_stream",
                 {"video_path": video.path, "inference_model_path": model_record.path},
-                500.0,
+                settings.inference_http_timeout_seconds,
             )
             predicted_label, confidence_header, probability_header = self._parse_classification_headers(headers)
 
-            await self._deduct_credits(db_user, inference_action)
             await self._persist_classification_history(
                 video,
                 current_user.id,
                 inference_action,
                 predicted_label,
             )
+            credits_reserved = False
             should_cleanup = False
             return InferenceVideoResult(
                 video_path=overlay_video_path,
@@ -280,45 +279,55 @@ class VideosService:
                 confidence=float(confidence_header),
                 predicted_class_probability=float(probability_header),
             )
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Error during classification: {str(e)}"
+                detail="Error during classification."
             ) from e
         finally:
+            if credits_reserved:
+                await self._refund_credits(current_user.id, inference_action)
             if should_cleanup and overlay_video_path and os.path.exists(overlay_video_path):
                 os.remove(overlay_video_path)
 
     async def people_tracking(self, video_id: int, current_user: User) -> tuple[str, int]:
         output_video_path: str | None = None
         should_cleanup = True
-        db_user = await self._get_user_or_404(current_user.id)
+        credits_reserved = False
+        await self._get_user_or_404(current_user.id)
         inference_action = await self._get_inference_action(Action.PEOPLE_TRACKING)
-        await self._ensure_credits(db_user, inference_action)
         video = await self._get_video_or_404(video_id)
-        people_tracking_url = get_env_variable("PEOPLE_TRACKING_SERVICE_URL")
+        await self._reserve_credits(current_user.id, inference_action)
+        credits_reserved = True
+        settings = get_settings()
         try:
             output_video_path, headers = await self._fetch_streamed_video(
-                f"{people_tracking_url}/people_tracking/stream",
+                f"{settings.require('people_tracking_service_url')}/people_tracking/stream",
                 {"video_path": video.path},
-                500.0,
+                settings.inference_http_timeout_seconds,
             )
             tracked_header = self._parse_people_tracking_headers(headers)
 
-            await self._deduct_credits(db_user, inference_action)
             await self._persist_people_tracking_history(
                 video,
                 current_user.id,
                 inference_action,
                 tracked_header,
             )
+            credits_reserved = False
             should_cleanup = False
             return output_video_path, int(tracked_header)
+        except HTTPException:
+            raise
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to build browser-compatible tracking video: {exc}",
+                detail="Failed to build browser-compatible tracking video.",
             ) from exc
         finally:
+            if credits_reserved:
+                await self._refund_credits(current_user.id, inference_action)
             if should_cleanup and output_video_path and os.path.exists(output_video_path):
                 os.remove(output_video_path)

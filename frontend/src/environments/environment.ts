@@ -1,1 +1,8 @@
-export const environment = {};
+export const domain = 'localhost:8000';
+
+export const environment = {
+  production: true,
+  googleClientId: '335171154391-caatede46p0tjrirgv3m2tgcctnts775.apps.googleusercontent.com',
+  apiUrl: `https://${domain}/`,
+  wsUrl: `wss://${domain}/`,
+};

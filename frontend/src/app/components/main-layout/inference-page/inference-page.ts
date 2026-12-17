@@ -86,7 +86,11 @@ export class InferencePage implements OnInit, OnDestroy {
     this.videoDetails = stateVideo as Video;
 
     this.videosService.existsVideo(stateVideo.uid).subscribe({
-      next: () => {},
+      next: (exists) => {
+        if (exists === false) {
+          this.redirectToDashboard();
+        }
+      },
       error: () => {
         this.redirectToDashboard();
       },
@@ -179,7 +183,7 @@ export class InferencePage implements OnInit, OnDestroy {
           this.predictedClassProbability = this.parseHeaderNumber(
             response.headers.get('X-Predicted-Class-Probability'),
           );
-          if(this.predictedClassProbability && this.predictedConfidence) {
+          if (this.predictedClassProbability !== null && this.predictedConfidence !== null) {
             this.predictedClassProbability = this.predictedClassProbability * 100;
             this.predictedConfidence = this.predictedConfidence * 100;
           }

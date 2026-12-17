@@ -12,8 +12,18 @@ class UserBase(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-class CreateUserDto(UserBase):
+class CreateUserDto(BaseModel):
+    """Public self-registration payload.
+
+    Deliberately *not* a `UserBase`: registration must never let the client choose
+    `is_admin`, `credits`, `is_active` or the ban fields. Anything else the caller
+    sends is ignored.
+    """
+
+    email: EmailStr
     password: str = Field(min_length=1, max_length=72)
+
+    model_config = ConfigDict(extra="ignore")
 
 class UpdateUserDto(UserBase):
     email: Optional[EmailStr] = None
@@ -35,6 +45,12 @@ class TopbarInformationDto(BaseModel):
 
 class UserBanRequestDto(BaseModel):
     ban_reason: str
+
+class ResetPasswordRequestDto(BaseModel):
+    token: str = Field(min_length=1)
+    new_password: str = Field(..., alias="newPassword", min_length=1, max_length=72)
+
+    model_config = ConfigDict(populate_by_name=True)
 
 class UsersStatsResponseDto(BaseModel):
     active_users: int

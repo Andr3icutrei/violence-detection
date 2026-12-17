@@ -8,7 +8,7 @@ from starlette.status import HTTP_200_OK
 
 from api.dependencies import get_users_service
 from models import User
-from schemas.users_schema import CreateUserDto, UserResponseDto, UserBanRequestDto, UsersStatsResponseDto
+from schemas.users_schema import CreateUserDto, ResetPasswordRequestDto, UserResponseDto, UserBanRequestDto, UsersStatsResponseDto
 from services.auth_service import get_current_user, get_current_admin_user
 from services.users_service import UsersService
 
@@ -47,11 +47,10 @@ async def verify_account(
 
 @router.patch("/reset_password", response_model=UserResponseDto, status_code=status.HTTP_200_OK)
 async def reset_password(
-    token: str,
-    new_password: str = Query(..., alias="newPassword"),
+    payload: ResetPasswordRequestDto,
     users_service: UsersService = Depends(get_users_service)
 ):
-    return await users_service.reset_password(token, new_password)
+    return await users_service.reset_password(payload.token, payload.new_password)
 
 @router.get("/request_reset_password", status_code=status.HTTP_200_OK)
 async def request_reset_password(

@@ -29,8 +29,8 @@ services:
               capabilities: [ gpu ]
     container_name: classification_service
     restart: unless-stopped
-    ports:
-      - "8002:8002"
+    expose:
+      - "8002"
     env_file:
       - ./classification_service/.env
     environment:
@@ -53,8 +53,8 @@ services:
               capabilities: [ gpu ]
     container_name: people_tracking_service
     restart: unless-stopped
-    ports:
-      - "8001:8001"
+    expose:
+      - "8001"
     env_file:
       - ./people_tracking_service/.env
     environment:

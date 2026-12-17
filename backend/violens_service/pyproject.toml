@@ -21,6 +21,7 @@ dependencies = [
     "passlib>=1.7.4",
     "protobuf>=7.34.1",
     "pydantic[email]>=2.13.4",
+    "pydantic-settings>=2.8.1",
     "pyjwt>=2.12.1",
     "python-multipart>=0.0.27",
     "requests>=2.33.1",
