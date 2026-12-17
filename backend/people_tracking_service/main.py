@@ -1,3 +1,4 @@
+import logging
 import uvicorn
 from contextlib import asynccontextmanager
 
@@ -7,15 +8,24 @@ from starlette.middleware.cors import CORSMiddleware
 from core.routers import people_tracking_router
 from exception_handling.exception_handler import global_exception_handler
 from services.inference_runtime import load_inference_runtime
+from worker import PeopleTrackingWorker
+
+logger = logging.getLogger("people_tracking_service.main")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     inference_runtime = load_inference_runtime()
     app.state.inference_runtime = inference_runtime
+    worker = PeopleTrackingWorker(inference_runtime)
+    try:
+        await worker.start()
+    except Exception as exc:
+        logger.warning("PeopleTrackingWorker did not start (RabbitMQ unavailable): %s", exc)
     try:
         yield
     finally:
+        await worker.close()
         app.state.videos_service = None
         app.state.inference_runtime = None
 

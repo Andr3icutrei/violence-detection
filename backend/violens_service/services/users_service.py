@@ -1,8 +1,7 @@
-from typing import List, Dict
+from typing import Any, List, Dict
 
 from jwt import PyJWTError
 from fastapi import HTTPException, status
-from fastapi_mail import ConnectionConfig
 import jwt
 
 from core.config import get_settings
@@ -38,7 +37,7 @@ class UsersService:
         base_secret = get_settings().require("secret_jwt_reset_password")
         return f"{base_secret}:{user.hashed_password}"
 
-    async def create_user(self, user_create_data: CreateUserDto, conf: ConnectionConfig) -> User:
+    async def create_user(self, user_create_data: CreateUserDto, conf: Any = None) -> User:
         normalized_email = str(user_create_data.email).strip().lower()
         user_create_data.email = normalized_email
         db_user: User | None = await self.users_repository.get_by_email(normalized_email)
@@ -127,7 +126,7 @@ class UsersService:
 
         return user_to_verify
 
-    async def resend_verification_email(self, token: str, conf: ConnectionConfig) -> User:
+    async def resend_verification_email(self, token: str, conf: Any = None) -> User:
         decoded_jwt_token: dict = decode_jwt_token_without_exp_check(token, "SECRET_JWT_EMAIL")
 
         email: str = decoded_jwt_token["email"]
@@ -163,7 +162,7 @@ class UsersService:
 
         return user_to_verify
 
-    async def send_reset_password_email(self, email: str, conf: ConnectionConfig) -> User:
+    async def send_reset_password_email(self, email: str, conf: Any = None) -> User:
         user: User | None = await self.users_repository.get_by_email(email=email.strip().lower())
         if user is None:
             raise HTTPException(
@@ -320,7 +319,7 @@ class UsersService:
                 detail=f"Error updating user role: {str(e)}"
             ) from e
 
-    async def ban_user(self, user_id: int, reason: str, conf: ConnectionConfig) -> None:
+    async def ban_user(self, user_id: int, reason: str, conf: Any = None) -> None:
         user_to_ban: User | None = await self.users_repository.get_by_id(user_id=user_id)
         if user_to_ban is None:
             raise HTTPException(

@@ -1,6 +1,7 @@
 import { ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { Router } from '@angular/router';
 import { Video } from '../../../models/video.model';
+import { Subscription } from 'rxjs';
 import { VideosService } from '../../../services/videos/videos-service';
 import { TranslatePipe } from '@ngx-translate/core';
 import {
@@ -39,6 +40,7 @@ export class InferencePage implements OnInit, OnDestroy {
   inferenceForm: FormGroup;
   isInferenceSubmitted: boolean = false;
   hasResults: boolean = false;
+  private inferenceJobSub: Subscription | null = null;
 
   minZoom: number = 1;
   maxZoom: number = 4;
@@ -71,6 +73,7 @@ export class InferencePage implements OnInit, OnDestroy {
   }
 
   public ngOnDestroy(): void {
+    this.inferenceJobSub?.unsubscribe();
     this.revokeInferenceVideoUrl();
   }
 
@@ -172,51 +175,61 @@ export class InferencePage implements OnInit, OnDestroy {
     if (!this.videoDetails?.id || !Number.isFinite(selectedActionId) || selectedActionId <= 0) {
       return;
     }
+    this.inferenceJobSub?.unsubscribe();
     this.isInferenceSubmitted = true;
     this.hasResults = false;
-    this.videosService.inferenceVideo(this.videoDetails.id, selectedActionId).subscribe({
-      next: (response): void => {
-        if (selectedActionId === 10) {
-          const predictedLabel = this.parseHeaderNumber(response.headers.get('X-Predicted-Label'));
-          this.predictedLabel = predictedLabel === 1;
-          this.predictedConfidence = this.parseHeaderNumber(response.headers.get('X-Confidence'));
-          this.predictedClassProbability = this.parseHeaderNumber(
-            response.headers.get('X-Predicted-Class-Probability'),
-          );
-          if (this.predictedClassProbability !== null && this.predictedConfidence !== null) {
-            this.predictedClassProbability = this.predictedClassProbability * 100;
-            this.predictedConfidence = this.predictedConfidence * 100;
+    this.inferenceJobSub = this.videosService
+      .runInferenceJobAndPoll(this.videoDetails.id, selectedActionId)
+      .subscribe({
+        next: (job): void => {
+          if (job.status === 'FAILED') {
+            this.hasResults = false;
+            this.isInferenceSubmitted = false;
+            this.topbarRefreshService.notifyRefresh();
+            this.cdr.detectChanges();
+            return;
           }
-          this.trackedPeople = null;
-        } else if (selectedActionId === 20) {
-          this.trackedPeople = this.parseHeaderNumber(
-            response.headers.get('X-Tracked-People-Count'),
-          );
-          this.predictedLabel = null;
-          this.predictedConfidence = null;
-          this.predictedClassProbability = null;
-        }
-        if (response.body) {
-          this.revokeInferenceVideoUrl();
-          this.inferenceResultVideoUrl = URL.createObjectURL(response.body);
 
-          const rightVideo = this.rightVideoRef?.nativeElement;
-          if (rightVideo) {
-            rightVideo.load();
+          if (selectedActionId === 10) {
+            const parsedLabel = job.predicted_label !== null && job.predicted_label !== undefined
+              ? Number(job.predicted_label)
+              : null;
+            this.predictedLabel = parsedLabel === 1;
+            this.predictedConfidence = job.confidence ?? null;
+            this.predictedClassProbability = job.predicted_class_probability ?? null;
+            if (this.predictedClassProbability !== null && this.predictedConfidence !== null) {
+              this.predictedClassProbability = this.predictedClassProbability * 100;
+              this.predictedConfidence = this.predictedConfidence * 100;
+            }
+            this.trackedPeople = null;
+          } else if (selectedActionId === 20) {
+            this.trackedPeople = job.tracked_people_count ?? null;
+            this.predictedLabel = null;
+            this.predictedConfidence = null;
+            this.predictedClassProbability = null;
           }
-        }
-        this.hasResults = true;
-        this.isInferenceSubmitted = false;
-        this.topbarRefreshService.notifyRefresh();
-        this.cdr.detectChanges();
-      },
-      error: () => {
-        this.hasResults = false;
-        this.isInferenceSubmitted = false;
-        this.topbarRefreshService.notifyRefresh();
-        this.cdr.detectChanges();
-      },
-    });
+
+          if (job.result_video_url) {
+            this.revokeInferenceVideoUrl();
+            this.inferenceResultVideoUrl = job.result_video_url;
+
+            const rightVideo = this.rightVideoRef?.nativeElement;
+            if (rightVideo) {
+              rightVideo.load();
+            }
+          }
+          this.hasResults = true;
+          this.isInferenceSubmitted = false;
+          this.topbarRefreshService.notifyRefresh();
+          this.cdr.detectChanges();
+        },
+        error: () => {
+          this.hasResults = false;
+          this.isInferenceSubmitted = false;
+          this.topbarRefreshService.notifyRefresh();
+          this.cdr.detectChanges();
+        },
+      });
   }
 
   public isFormInvalid(): boolean {
@@ -463,7 +476,9 @@ export class InferencePage implements OnInit, OnDestroy {
     if (!this.inferenceResultVideoUrl) {
       return;
     }
-    URL.revokeObjectURL(this.inferenceResultVideoUrl);
+    if (this.inferenceResultVideoUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(this.inferenceResultVideoUrl);
+    }
     this.inferenceResultVideoUrl = null;
   }
 }

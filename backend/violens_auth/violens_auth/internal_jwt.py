@@ -38,6 +38,7 @@ ISSUER_GATEWAY = "violens-gateway"
 ISSUER_VIOLENS = "violens-service"
 
 AUD_VIOLENS = "violens"
+AUD_IDENTITY = "identity"
 AUD_CLASSIFICATION = "classification"
 AUD_PEOPLE_TRACKING = "people_tracking"
 
@@ -127,6 +128,7 @@ def verify_internal_token(
 
 __all__ = [
     "AUD_CLASSIFICATION",
+    "AUD_IDENTITY",
     "AUD_PEOPLE_TRACKING",
     "AUD_VIOLENS",
     "DEFAULT_INTERNAL_TOKEN_TTL_SECONDS",

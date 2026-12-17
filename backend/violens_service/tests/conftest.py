@@ -24,6 +24,7 @@ os.environ.setdefault("MAIL_PASSWORD", "password")
 os.environ.setdefault("SECRET_JWT_EMAIL", "test-email-secret")
 os.environ.setdefault("SECRET_JWT_RESET_PASSWORD", "test-reset-secret")
 os.environ.setdefault("JWT_ALGORITHM", "HS256")
+os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
 
 from tests.keys import install as _install_test_keys  # noqa: E402
 

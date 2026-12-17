@@ -1,14 +1,14 @@
 from typing import List
 import os
 
-from starlette.status import HTTP_200_OK, HTTP_404_NOT_FOUND, HTTP_500_INTERNAL_SERVER_ERROR
+from starlette.status import HTTP_200_OK, HTTP_202_ACCEPTED, HTTP_404_NOT_FOUND, HTTP_500_INTERNAL_SERVER_ERROR
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
 
 from api.dependencies import get_videos_service
 from models import User, Video
 from models.dataset_status import DatasetStatus
-from schemas.videos_schema import VideoResponseDto
+from schemas.videos_schema import CreateInferenceJobRequestDto, InferenceJobResponseDto, VideoResponseDto
 from services.auth_service import get_current_user
 from services.videos_service import VideosService
 
@@ -124,4 +124,22 @@ async def people_tracking(
             "X-Tracked-People-Count": str(tracked_count),
         },
     )
+
+
+@router.post("/inference/jobs", response_model=InferenceJobResponseDto, status_code=HTTP_202_ACCEPTED)
+async def create_inference_job(
+    request: CreateInferenceJobRequestDto,
+    current_user: User = Depends(get_current_user),
+    videos_service: VideosService = Depends(get_videos_service),
+) -> InferenceJobResponseDto:
+    return await videos_service.create_inference_job(request.video_id, request.action_id, current_user)
+
+
+@router.get("/inference/jobs/{job_id}", response_model=InferenceJobResponseDto, status_code=HTTP_200_OK)
+async def get_inference_job(
+    job_id: str,
+    current_user: User = Depends(get_current_user),
+    videos_service: VideosService = Depends(get_videos_service),
+) -> InferenceJobResponseDto:
+    return await videos_service.get_inference_job(job_id, current_user)
 

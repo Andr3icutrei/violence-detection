@@ -82,7 +82,7 @@ class FakeAuthService:
 
 
 class FakeUsersService:
-    async def create_user(self, user_create_data, conf):
+    async def create_user(self, user_create_data, conf=None):
         return make_user()
 
     async def verify_account(self, token: str):
@@ -91,13 +91,13 @@ class FakeUsersService:
     async def reset_password(self, token: str, new_password: str):
         return make_user()
 
-    async def send_reset_password_email(self, email: str, conf):
+    async def send_reset_password_email(self, email: str, conf=None):
         return None
 
     async def verify_reset_password_token(self, token: str):
         return {"valid": True}
 
-    async def resend_verification_email(self, token: str, conf):
+    async def resend_verification_email(self, token: str, conf=None):
         return make_user()
 
     async def get_user_by_id(self, user_id: int):
@@ -109,7 +109,7 @@ class FakeUsersService:
     async def update_user_role(self, user_id: int, is_admin: bool):
         return None
 
-    async def ban_user(self, user_id: int, ban_reason: str, conf):
+    async def ban_user(self, user_id: int, ban_reason: str, conf=None):
         return None
 
     async def get_users_stats(self):
@@ -165,7 +165,7 @@ class FakeDatasetsService:
             inference_model_path="/models/model.onnx",
         )
 
-    async def review_dataset(self, dataset_id: int, is_approved: bool, videos, review_comment: str, conf, excluded_video_ids):
+    async def review_dataset(self, dataset_id: int, is_approved: bool, videos, review_comment: str, excluded_video_ids=None):
         return make_dataset(dataset_id=dataset_id, status=DatasetStatus.ACCEPTED)
 
     async def delete_dataset(self, dataset_id: int):

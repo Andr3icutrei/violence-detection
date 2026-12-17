@@ -1,3 +1,4 @@
+import logging
 import uvicorn
 from contextlib import asynccontextmanager
 
@@ -8,15 +9,24 @@ from core.routers import classification_router
 from exception_handling.exception_handler import global_exception_handler
 
 from services.inference_runtime import load_inference_runtime
+from worker import ClassificationWorker
+
+logger = logging.getLogger("classification_service.main")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     inference_runtime = load_inference_runtime()
     app.state.inference_runtime = inference_runtime
+    worker = ClassificationWorker(inference_runtime)
+    try:
+        await worker.start()
+    except Exception as exc:
+        logger.warning("ClassificationWorker did not start (RabbitMQ unavailable): %s", exc)
     try:
         yield
     finally:
+        await worker.close()
         app.state.videos_service = None
         app.state.inference_runtime = None
 

@@ -82,3 +82,34 @@ class DatasetsStatsResponseDto(BaseModel):
     unofficial_datasets_count: int
     pending_datasets_count: int
     storage_used_gb: float
+
+
+class PresignedUploadRequestDto(BaseModel):
+    dataset_name: str
+    video_filenames: List[str]
+    model_filename: str
+
+
+class PresignedUploadTargetDto(BaseModel):
+    filename: str
+    object_key: str
+    upload_url: str
+    content_type: str
+
+
+class PresignedUploadResponseDto(BaseModel):
+    dataset_name: str
+    videos: List[PresignedUploadTargetDto]
+    model: PresignedUploadTargetDto
+
+
+class FinalizeDatasetUploadRequestDto(BaseModel):
+    dataset_name: str
+    video_keys: List[str]
+    inference_model_name: str
+    inference_model_key: str
+
+
+class FinalizeDatasetUploadResponseDto(BaseModel):
+    dataset_id: int
+    status: str

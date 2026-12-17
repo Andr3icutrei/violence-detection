@@ -1,6 +1,7 @@
 import asyncio
 import os
 import tempfile
+import uuid
 from dataclasses import dataclass
 from typing import List, Sequence
 
@@ -10,6 +11,7 @@ from starlette import status
 
 from core.config import get_settings
 from helpers.bucket_helper import get_presigned_url
+from helpers.rabbitmq_publisher import publish_inference_job
 
 from models import Video, InferenceHistory, User, InferenceModel
 from models.action import Action
@@ -17,11 +19,14 @@ from models.dataset_status import DatasetStatus
 from models.inference_action import InferenceAction
 from models.inference_history_classification import InferenceHistoryClassification
 from models.inference_history_people_tracking import InferenceHistoryPeopleTracking
+from models.inference_job import InferenceJob, InferenceJobStatus
 from repositories.inference_actions_repository import InferenceActionsRepository
 from repositories.inference_history_repository import InferenceHistoryRepository
+from repositories.inference_jobs_repository import InferenceJobsRepository
 from repositories.users_repository import UsersRepository
 from repositories.videos_repository import VideosRepository
 from repositories.inference_models_repository import InferenceModelsRepository
+from schemas.videos_schema import InferenceJobResponseDto
 
 @dataclass
 class InferenceVideoResult:
@@ -38,12 +43,14 @@ class VideosService:
         users_repository: UsersRepository,
         inference_actions_repository: InferenceActionsRepository,
         inference_models_repository: InferenceModelsRepository,
+        inference_jobs_repository: InferenceJobsRepository | None = None,
     ):
         self.videos_repository = videos_repository
         self.inference_history_repository = inference_history_repository
         self.users_repository = users_repository
         self.inference_actions_repository = inference_actions_repository
         self.inference_models_repository = inference_models_repository
+        self.inference_jobs_repository = inference_jobs_repository
 
     async def get_videos_paged(
         self,
@@ -331,3 +338,120 @@ class VideosService:
                 await self._refund_credits(current_user.id, inference_action)
             if should_cleanup and output_video_path and os.path.exists(output_video_path):
                 os.remove(output_video_path)
+
+    async def create_inference_job(
+        self,
+        video_id: int,
+        action_id: int,
+        current_user: User,
+    ) -> InferenceJobResponseDto:
+        if self.inference_jobs_repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Inference jobs repository is not configured.",
+            )
+        try:
+            action = Action(action_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported inference action_id: {action_id}",
+            ) from exc
+
+        await self._get_user_or_404(current_user.id)
+        inference_action = await self._get_inference_action(action)
+        is_classification = action == Action.CLASSIFICATION
+        video = await self._get_video_or_404(video_id, for_classification=is_classification)
+        model_path: str | None = None
+        if is_classification:
+            model_record = await self._get_inference_model_or_500(video)
+            model_path = model_record.path
+
+        await self._reserve_credits(current_user.id, inference_action)
+        job = InferenceJob(
+            id=uuid.uuid4(),
+            user_id=current_user.id,
+            video_id=video.id,
+            action_id=action,
+            credits_reserved=inference_action.credits,
+            status=InferenceJobStatus.QUEUED.value,
+        )
+        try:
+            created_job = await self.inference_jobs_repository.create(job)
+            routing_key = (
+                "inference.classification.requested"
+                if is_classification
+                else "inference.tracking.requested"
+            )
+            payload = {
+                "job_id": str(created_job.id),
+                "user_id": current_user.id,
+                "video_id": video.id,
+                "video_path": video.path,
+                "action_id": int(action.value),
+            }
+            if model_path is not None:
+                payload["inference_model_path"] = model_path
+            await publish_inference_job(routing_key, payload)
+        except Exception as exc:
+            await self._refund_credits(current_user.id, inference_action)
+            if job.id is not None:
+                try:
+                    await self.inference_jobs_repository.mark_failed(job, "Failed to enqueue inference job.")
+                except Exception:
+                    pass
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to enqueue inference job.",
+            ) from exc
+
+        return InferenceJobResponseDto(
+            job_id=str(created_job.id),
+            video_id=created_job.video_id,
+            action_id=int(created_job.action_id.value if isinstance(created_job.action_id, Action) else created_job.action_id),
+            status=created_job.status,
+        )
+
+    async def get_inference_job(self, job_id: str, current_user: User) -> InferenceJobResponseDto:
+        if self.inference_jobs_repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Inference jobs repository is not configured.",
+            )
+        try:
+            parsed_id = uuid.UUID(job_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid job ID format.",
+            ) from exc
+
+        job = await self.inference_jobs_repository.get_by_id(parsed_id)
+        if job is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Inference job not found.",
+            )
+        if job.user_id != current_user.id and not current_user.is_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to access this inference job.",
+            )
+
+        result_url: str | None = None
+        if job.status == InferenceJobStatus.COMPLETED.value and job.result_video_key:
+            result_url = await get_presigned_url(job.result_video_key)
+
+        action_val = int(job.action_id.value if isinstance(job.action_id, Action) else job.action_id)
+        return InferenceJobResponseDto(
+            job_id=str(job.id),
+            video_id=job.video_id,
+            action_id=action_val,
+            status=job.status,
+            result_video_url=result_url,
+            predicted_label=job.predicted_label,
+            confidence=job.confidence,
+            predicted_class_probability=job.predicted_class_probability,
+            tracked_people_count=job.tracked_people_count,
+            error_message=job.error_message,
+        )

@@ -59,6 +59,16 @@ class Settings(BaseSettings):
     # --- credits --------------------------------------------------------------
     default_credits: int = 0
 
+    # --- messaging (RabbitMQ) -------------------------------------------------
+    rabbitmq_url: str = "amqp://guest:guest@localhost:5672/"
+    rabbitmq_exchange: str = "violens.events"
+
+    # --- redis (Pub/Sub WebSockets & rate limiting) ---------------------------
+    redis_url: str = "redis://localhost:6379/0"
+    rate_limit_enabled: bool = True
+    auth_rate_limit_requests: int = 10
+    auth_rate_limit_window_seconds: int = 60
+
     @property
     def cors_allow_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_allow_origins.split(",") if origin.strip()]

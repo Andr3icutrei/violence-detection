@@ -36,3 +36,23 @@ class PeopleTrackingResponseDto(BaseModel):
 class ReviewVideoRequestDto(BaseModel):
     video_id: int
     is_violent: bool
+
+
+class CreateInferenceJobRequestDto(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    video_id: int = Field(alias="videoId")
+    action_id: int = Field(alias="actionId")
+
+
+class InferenceJobResponseDto(BaseModel):
+    job_id: str
+    video_id: int | None
+    action_id: int
+    status: str
+    result_video_url: str | None = None
+    predicted_label: str | None = None
+    confidence: float | None = None
+    predicted_class_probability: float | None = None
+    tracked_people_count: int | None = None
+    error_message: str | None = None

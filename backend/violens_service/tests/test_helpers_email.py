@@ -10,87 +10,82 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def test_send_registration_email_sends_message(monkeypatch):
-    sent = []
+def test_send_registration_email_publishes_event(monkeypatch):
+    published = []
 
-    class FakeFastMail:
-        def __init__(self, conf):
-            self.conf = conf
+    async def fake_publish(event_type, payload):
+        event = {"event_type": event_type, **payload}
+        published.append(event)
+        return event
 
-        async def send_message(self, message):
-            sent.append(message)
+    monkeypatch.setattr(email_helper, "publish_email_event", fake_publish)
 
-    monkeypatch.setattr(email_helper, "FastMail", FakeFastMail)
+    event = run(email_helper.send_registration_email("user@example.com", "http://verify"))
 
-    message = run(email_helper.send_registration_email("user@example.com", "http://verify", object()))
-
-    assert message.subject.startswith("Welcome to Violens")
-    assert message.recipients[0].email == "user@example.com"
-    assert sent[0] is message
+    assert event["event_type"] == "user.registered"
+    assert event["to_email"] == "user@example.com"
+    assert event["verification_link"] == "http://verify"
+    assert len(published) == 1
 
 
 def test_send_reset_password_email_error(monkeypatch):
-    class FakeFastMail:
-        def __init__(self, conf):
-            self.conf = conf
+    async def fake_publish(_event_type, _payload):
+        raise RuntimeError("rabbitmq down")
 
-        async def send_message(self, _message):
-            raise Exception("smtp down")
-
-    monkeypatch.setattr(email_helper, "FastMail", FakeFastMail)
+    monkeypatch.setattr(email_helper, "publish_email_event", fake_publish)
 
     with pytest.raises(HTTPException) as exc:
-        run(email_helper.send_reset_password_email("user@example.com", "http://reset", object()))
+        run(email_helper.send_reset_password_email("user@example.com", "http://reset"))
 
     assert exc.value.status_code == 500
 
 
 def test_send_dataset_approval_email(monkeypatch):
-    sent = []
+    published = []
 
-    class FakeFastMail:
-        def __init__(self, conf):
-            self.conf = conf
+    async def fake_publish(event_type, payload):
+        event = {"event_type": event_type, **payload}
+        published.append(event)
+        return event
 
-        async def send_message(self, message):
-            sent.append(message)
+    monkeypatch.setattr(email_helper, "publish_email_event", fake_publish)
 
-    monkeypatch.setattr(email_helper, "FastMail", FakeFastMail)
+    event = run(email_helper.send_dataset_approval_mail("user@example.com", "dataset", "ok"))
 
-    run(email_helper.send_dataset_approval_mail("user@example.com", "dataset", "ok", object()))
-
-    assert len(sent) == 1
+    assert event["event_type"] == "dataset.approved"
+    assert event["dataset_name"] == "dataset"
+    assert len(published) == 1
 
 
 def test_send_dataset_rejection_email(monkeypatch):
-    sent = []
+    published = []
 
-    class FakeFastMail:
-        def __init__(self, conf):
-            self.conf = conf
+    async def fake_publish(event_type, payload):
+        event = {"event_type": event_type, **payload}
+        published.append(event)
+        return event
 
-        async def send_message(self, message):
-            sent.append(message)
+    monkeypatch.setattr(email_helper, "publish_email_event", fake_publish)
 
-    monkeypatch.setattr(email_helper, "FastMail", FakeFastMail)
+    event = run(email_helper.send_dataset_rejection_mail("user@example.com", "dataset", "no"))
 
-    run(email_helper.send_dataset_rejection_mail("user@example.com", "dataset", "no", object()))
-
-    assert len(sent) == 1
+    assert event["event_type"] == "dataset.rejected"
+    assert event["comment"] == "no"
+    assert len(published) == 1
 
 
 def test_send_user_ban_email(monkeypatch):
-    sent = []
+    published = []
 
-    class FakeFastMail:
-        def __init__(self, conf):
-            self.conf = conf
+    async def fake_publish(event_type, payload):
+        event = {"event_type": event_type, **payload}
+        published.append(event)
+        return event
 
-        async def send_message(self, message):
-            sent.append(message)
+    monkeypatch.setattr(email_helper, "publish_email_event", fake_publish)
 
-    monkeypatch.setattr(email_helper, "FastMail", FakeFastMail)
+    event = run(email_helper.send_user_ban_email("user@example.com", "reason"))
 
-    run(email_helper.send_user_ban_email("user@example.com", "reason", object()))
-
-    assert len(sent) == 1
+    assert event["event_type"] == "user.banned"
+    assert event["reason"] == "reason"
+    assert len(published) == 1

@@ -1,9 +1,23 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams, HttpResponse } from '@angular/common/http';
-import { Observable, throwError } from 'rxjs';
+import { Observable, throwError, timer } from 'rxjs';
+import { filter, switchMap, take } from 'rxjs/operators';
 import { VideoResponseDto } from '../../core/api/models/video-response-dto';
 import { environment } from '../../../environments/environment';
 import { DatasetStatus } from '../../core/api/models/dataset-status';
+
+export interface InferenceJobResponse {
+  job_id: string;
+  video_id: number | null;
+  action_id: number;
+  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+  result_video_url?: string | null;
+  predicted_label?: string | null;
+  confidence?: number | null;
+  predicted_class_probability?: number | null;
+  tracked_people_count?: number | null;
+  error_message?: string | null;
+}
 
 @Injectable({
   providedIn: 'root',
@@ -39,6 +53,37 @@ export class VideosService {
     return this.httpClient.get<boolean>(`${environment.apiUrl}videos/exists_video/${uid}`, {
       withCredentials: true,
     });
+  }
+
+  public createInferenceJob(videoId: number, actionId: number): Observable<InferenceJobResponse> {
+    return this.httpClient.post<InferenceJobResponse>(
+      `${environment.apiUrl}videos/inference/jobs`,
+      { videoId, actionId },
+      { withCredentials: true },
+    );
+  }
+
+  public getInferenceJob(jobId: string): Observable<InferenceJobResponse> {
+    return this.httpClient.get<InferenceJobResponse>(
+      `${environment.apiUrl}videos/inference/jobs/${jobId}`,
+      { withCredentials: true },
+    );
+  }
+
+  public runInferenceJobAndPoll(
+    videoId: number,
+    actionId: number,
+    pollIntervalMs = 2000,
+  ): Observable<InferenceJobResponse> {
+    return this.createInferenceJob(videoId, actionId).pipe(
+      switchMap((created) =>
+        timer(0, pollIntervalMs).pipe(
+          switchMap(() => this.getInferenceJob(created.job_id)),
+          filter((job) => job.status === 'COMPLETED' || job.status === 'FAILED'),
+          take(1),
+        ),
+      ),
+    );
   }
 
   public inferenceVideo(videoId: number, selectedActionId: number): Observable<HttpResponse<Blob>> {

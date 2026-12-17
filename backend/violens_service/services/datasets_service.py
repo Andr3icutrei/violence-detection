@@ -1,15 +1,17 @@
 import asyncio
+import os
 from typing import List
 
 from fastapi import HTTPException
-from fastapi_mail import ConnectionConfig
 from starlette import status
 
 from core.config import get_settings
-from helpers.bucket_helper import create_unofficial_dataset_bucket, get_presigned_url, delete_dataset_videos, \
-    get_used_storage_gb, upload_inference_model, delete_inference_model_object, delete_dataset_video_objects
+from helpers.bucket_helper import create_unofficial_dataset_bucket, get_presigned_url, get_presigned_put_url, \
+    delete_dataset_videos, get_used_storage_gb, upload_inference_model, delete_inference_model_object, \
+    delete_dataset_video_objects
 from helpers.classification_label_helper import is_violent_label
 from helpers.email_helper import send_dataset_approval_mail, send_dataset_rejection_mail
+from helpers.rabbitmq_publisher import publish_dataset_event
 from models import Dataset, User, InferenceModel
 from models.dataset_status import DatasetStatus
 from notifier.dataset_events_notifier import DatasetEventsNotifier
@@ -19,7 +21,8 @@ from repositories.users_repository import UsersRepository
 from repositories.videos_repository import VideosRepository
 from schemas.datasets_schema import DatasetResponseDto, CreateDatasetRequestDto, DatasetToReviewResponseDto, \
     DatasetWithVideosResponseDto, DatasetsStatsResponseDto, MostPopularDatasetResponseDto, ValidateModelResponseDto, \
-    ConfusionMatrixDto
+    ConfusionMatrixDto, PresignedUploadRequestDto, PresignedUploadTargetDto, PresignedUploadResponseDto, \
+    FinalizeDatasetUploadRequestDto, FinalizeDatasetUploadResponseDto
 from schemas.users_schema import UserResponseDto
 from schemas.videos_schema import VideoResponseDto, ReviewVideoRequestDto
 from services.classification_client import ClassificationClient
@@ -102,24 +105,28 @@ class DatasetsService:
                 detail="Dataset already reviewed."
             )
 
-    async def _send_approval_email(self, recipient_email: str, dataset_name: str, review_comment: str, conf: ConnectionConfig) -> None:
+    async def _send_approval_email(self, recipient_email: str, dataset_name: str, review_comment: str) -> None:
         try:
-            await send_dataset_approval_mail(recipient_email, dataset_name, review_comment, conf)
+            await send_dataset_approval_mail(recipient_email, dataset_name, review_comment)
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to send approval email: {str(e)}"
-            )
+                detail="Failed to enqueue approval email."
+            ) from e
 
-    async def _send_rejection_cleanup(self, recipient_email: str, dataset_name: str, review_comment: str, conf: ConnectionConfig) -> None:
+    async def _send_rejection_cleanup(self, recipient_email: str, dataset_name: str, review_comment: str) -> None:
         try:
             await delete_dataset_videos(dataset_name)
-            await send_dataset_rejection_mail(recipient_email, dataset_name, review_comment, conf)
+            await send_dataset_rejection_mail(recipient_email, dataset_name, review_comment)
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to delete dataset videos or send rejection email: {str(e)}"
-            )
+                detail="Failed to delete dataset videos or enqueue rejection email."
+            ) from e
 
     def _ensure_inference_model_payload(self, create_dataset_dto: CreateDatasetRequestDto) -> None:
         if create_dataset_dto.inference_model is None or not create_dataset_dto.inference_model_name:
@@ -162,6 +169,108 @@ class DatasetsService:
         await self._ensure_user_has_no_pending_datasets(user_id)
         await create_unofficial_dataset_bucket(create_dataset_dto.name, create_dataset_dto.videos)
         await self._create_unofficial_dataset_record(create_dataset_dto, user_id, is_official=False)
+
+    async def create_presigned_upload_urls(
+        self,
+        request: PresignedUploadRequestDto,
+        user_id: int,
+    ) -> PresignedUploadResponseDto:
+        dataset_name = request.dataset_name.strip()
+        if not dataset_name:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Dataset name is required.")
+        if not request.video_filenames:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one .mp4 video is required.")
+        if not request.model_filename.lower().endswith(".onnx"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only .onnx model files are allowed.")
+
+        await self._ensure_dataset_name_available(dataset_name)
+        await self._get_user_or_404(user_id)
+        await self._ensure_user_has_no_pending_datasets(user_id)
+
+        video_targets: List[PresignedUploadTargetDto] = []
+        for raw_name in request.video_filenames:
+            safe_name = os.path.basename(raw_name)
+            if not safe_name.lower().endswith(".mp4"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid file format for '{safe_name}'. Only .mp4 files are allowed.",
+                )
+            key = f"{dataset_name}/{safe_name}"
+            url = await get_presigned_put_url(key, is_model=False, content_type="video/mp4")
+            video_targets.append(
+                PresignedUploadTargetDto(
+                    filename=safe_name,
+                    object_key=key,
+                    upload_url=url,
+                    content_type="video/mp4",
+                )
+            )
+
+        safe_model = os.path.basename(request.model_filename)
+        model_key = f"models/{dataset_name}/{safe_model}"
+        model_url = await get_presigned_put_url(
+            model_key,
+            is_model=True,
+            content_type="application/octet-stream",
+        )
+        return PresignedUploadResponseDto(
+            dataset_name=dataset_name,
+            videos=video_targets,
+            model=PresignedUploadTargetDto(
+                filename=safe_model,
+                object_key=model_key,
+                upload_url=model_url,
+                content_type="application/octet-stream",
+            ),
+        )
+
+    async def finalize_direct_dataset_upload(
+        self,
+        request: FinalizeDatasetUploadRequestDto,
+        user_id: int,
+    ) -> FinalizeDatasetUploadResponseDto:
+        dataset_name = request.dataset_name.strip()
+        await self._ensure_dataset_name_available(dataset_name)
+        await self._get_user_or_404(user_id)
+        await self._ensure_user_has_no_pending_datasets(user_id)
+
+        model_record = await self.inference_models_repository.create(
+            request.inference_model_name,
+            request.inference_model_key,
+        )
+        dataset = Dataset(
+            name=dataset_name,
+            created_by_user_id=user_id,
+            inference_model_id=model_record.id,
+            is_official=False,
+            status=DatasetStatus.PENDING,
+            comment="Processing media ingestion...",
+        )
+        saved_dataset = await self.datasets_repository.save(dataset)
+        try:
+            await publish_dataset_event(
+                "dataset.ingested",
+                {
+                    "dataset_id": saved_dataset.id,
+                    "dataset_name": dataset_name,
+                    "user_id": user_id,
+                    "video_keys": request.video_keys,
+                    "model_key": request.inference_model_key,
+                },
+            )
+        except Exception as exc:
+            saved_dataset.inference_model_id = None
+            await self.datasets_repository.delete(saved_dataset)
+            await self._cleanup_inference_model_record(model_record)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to enqueue dataset media ingestion.",
+            ) from exc
+
+        return FinalizeDatasetUploadResponseDto(
+            dataset_id=saved_dataset.id,
+            status="PROCESSING",
+        )
 
     async def _ensure_dataset_name_available(self, dataset_name: str) -> None:
         already_existing_dataset: Dataset | None = await self.datasets_repository.get_by_name(dataset_name)
@@ -337,7 +446,6 @@ class DatasetsService:
         is_approved: bool,
         videos: List[ReviewVideoRequestDto],
         review_comment: str,
-        conf: ConnectionConfig,
         excluded_video_ids: List[int] | None = None,
     ) -> Dataset:
         dataset = await self._get_dataset_or_404(dataset_id)
@@ -348,10 +456,10 @@ class DatasetsService:
         result = None
         if is_approved:
             result = await self._accept_dataset(dataset, videos, excluded_video_ids)
-            await self._send_approval_email(recipient_email, dataset_name, review_comment, conf)
+            await self._send_approval_email(recipient_email, dataset_name, review_comment)
         else:
             result = await self._reject_dataset(dataset, videos)
-            await self._send_rejection_cleanup(recipient_email, dataset_name, review_comment, conf)
+            await self._send_rejection_cleanup(recipient_email, dataset_name, review_comment)
         await self.notifier.broadcast_dataset_updated(dataset_id=result.id)
         return result
 

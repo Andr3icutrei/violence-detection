@@ -1,10 +1,140 @@
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: violens_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - violens_net
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: violens_rabbitmq
+    restart: unless-stopped
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - violens_net
+
+  identity-db:
+    image: postgres:16-alpine
+    container_name: violens_identity_db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=identity
+      - POSTGRES_PASSWORD=identity
+      - POSTGRES_DB=identity
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U identity -d identity"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - identity_db_data:/var/lib/postgresql/data
+    networks:
+      - violens_net
+
+  identity-service:
+    build:
+      context: .
+      dockerfile: ./identity_service/Dockerfile
+    container_name: identity_service
+    restart: unless-stopped
+    depends_on:
+      identity-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    expose:
+      - "8003"
+    env_file:
+      - ./identity_service/.env
+    environment:
+      - ENVIRONMENT=production
+      - PYTHONPATH=/code/app
+    networks:
+      - violens_net
+    working_dir: /code/app
+
+  gateway-service:
+    build:
+      context: .
+      dockerfile: ./gateway_service/Dockerfile
+    container_name: gateway_service
+    restart: unless-stopped
+    depends_on:
+      - violens-service
+      - identity-service
+    ports:
+      - "8080:8080"
+    env_file:
+      - ./gateway_service/.env
+    environment:
+      - ENVIRONMENT=production
+      - PYTHONPATH=/code/app
+    networks:
+      - violens_net
+    working_dir: /code/app
+
+  media-ingestion-worker:
+    build:
+      context: .
+      dockerfile: ./media_ingestion_worker/Dockerfile
+    container_name: media_ingestion_worker
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    env_file:
+      - ./media_ingestion_worker/.env
+    environment:
+      - ENVIRONMENT=production
+      - PYTHONPATH=/code/app
+    networks:
+      - violens_net
+    working_dir: /code/app
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: ./notification_service/Dockerfile
+    container_name: notification_service
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    env_file:
+      - ./notification_service/.env
+    environment:
+      - ENVIRONMENT=production
+      - PYTHONPATH=/code/app
+    networks:
+      - violens_net
+    working_dir: /code/app
+
   violens-service:
     build:
       context: .
       dockerfile: ./violens_service/Dockerfile
     container_name: violens_service
     restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "8000:8000"
     env_file:
@@ -29,6 +159,9 @@ services:
               capabilities: [ gpu ]
     container_name: classification_service
     restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
     expose:
       - "8002"
     env_file:
@@ -53,6 +186,9 @@ services:
               capabilities: [ gpu ]
     container_name: people_tracking_service
     restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
     expose:
       - "8001"
     env_file:
@@ -66,3 +202,6 @@ services:
 
 networks:
   violens_net:
+
+volumes:
+  identity_db_data:

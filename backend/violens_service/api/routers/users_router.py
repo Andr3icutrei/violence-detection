@@ -1,12 +1,10 @@
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status, Query
-from fastapi_mail import ConnectionConfig
-import os
-from dotenv import load_dotenv
+from fastapi import APIRouter, Depends, status
 from starlette.status import HTTP_200_OK
 
 from api.dependencies import get_users_service
+from api.dependencies.rate_limiter import rate_limit
 from models import User
 from schemas.users_schema import CreateUserDto, ResetPasswordRequestDto, UserResponseDto, UserBanRequestDto, UsersStatsResponseDto
 from services.auth_service import get_current_user, get_current_admin_user
@@ -17,26 +15,17 @@ router = APIRouter(
     tags=["Users"]
 )
 
-load_dotenv()
-
-conf = ConnectionConfig(
-    MAIL_USERNAME=os.getenv("MAIL_USERNAME"),
-    MAIL_PASSWORD=os.getenv("MAIL_PASSWORD"),
-    MAIL_FROM=os.getenv("MAIL_USERNAME"),
-    MAIL_PORT=587,
-    MAIL_SERVER="smtp.gmail.com",
-    MAIL_STARTTLS=True,
-    MAIL_SSL_TLS=False,
-    USE_CREDENTIALS=True,
-    VALIDATE_CERTS=True
+@router.post(
+    "/create",
+    response_model=UserResponseDto,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("users_create"))],
 )
-
-@router.post("/create", response_model = UserResponseDto, status_code=status.HTTP_201_CREATED)
 async def create_user(
     user_create_data: CreateUserDto,
     users_service: UsersService = Depends(get_users_service)
 ):
-    return await users_service.create_user(user_create_data, conf)
+    return await users_service.create_user(user_create_data)
 
 @router.patch("/verify_account", response_model=UserResponseDto, status_code=status.HTTP_200_OK)
 async def verify_account(
@@ -45,19 +34,28 @@ async def verify_account(
 ):
     return await users_service.verify_account(token)
 
-@router.patch("/reset_password", response_model=UserResponseDto, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/reset_password",
+    response_model=UserResponseDto,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(rate_limit("users_reset_password"))],
+)
 async def reset_password(
     payload: ResetPasswordRequestDto,
     users_service: UsersService = Depends(get_users_service)
 ):
     return await users_service.reset_password(payload.token, payload.new_password)
 
-@router.get("/request_reset_password", status_code=status.HTTP_200_OK)
+@router.get(
+    "/request_reset_password",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(rate_limit("users_request_reset_password"))],
+)
 async def request_reset_password(
     email: str,
     users_service: UsersService = Depends(get_users_service)
 ):
-    await users_service.send_reset_password_email(email, conf)
+    await users_service.send_reset_password_email(email)
     return {"message": "If an account with the provided email exists, a password reset link has been sent."}
 
 @router.get("/verify_reset_password_token", status_code=status.HTTP_200_OK)
@@ -67,12 +65,17 @@ async def verify_reset_password_token(
 ):
     return await users_service.verify_reset_password_token(token)
 
-@router.get("/resend_verification_email", response_model=UserResponseDto, status_code=status.HTTP_200_OK)
+@router.get(
+    "/resend_verification_email",
+    response_model=UserResponseDto,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(rate_limit("users_resend_verification"))],
+)
 async def resend_verification_email(
     token: str,
     users_service: UsersService = Depends(get_users_service)
 ):
-    return await users_service.resend_verification_email(token, conf)
+    return await users_service.resend_verification_email(token)
 
 @router.get("/topbar_information", response_model=UserResponseDto, status_code=HTTP_200_OK)
 async def get_topbar_information(
@@ -113,7 +116,7 @@ async def ban_user(
     current_admin_user: User = Depends(get_current_admin_user),
     users_service: UsersService = Depends(get_users_service)
 ) -> None:
-    await users_service.ban_user(user_id, user_ban_request_dto.ban_reason, conf)
+    await users_service.ban_user(user_id, user_ban_request_dto.ban_reason)
 
 @router.get("/get_users_stats", response_model=UsersStatsResponseDto, status_code=status.HTTP_200_OK)
 async def get_users_stats(

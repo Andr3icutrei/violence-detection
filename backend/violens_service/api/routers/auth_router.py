@@ -1,6 +1,7 @@
 from fastapi import APIRouter, status, Depends, Response
 
 from api.dependencies import get_auth_service
+from api.dependencies.rate_limiter import rate_limit
 from models.user import User
 from schemas.auth_schema import LoginRequestDto, LogoutResponseDto, TokenSchema
 from schemas.users_schema import UserResponseDto
@@ -22,7 +23,12 @@ def _build_token_payload(user: User) -> dict:
     }
 
 
-@router.post("/login", response_model=UserResponseDto, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/login",
+    response_model=UserResponseDto,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("auth_login"))],
+)
 async def login(
     login_dto: LoginRequestDto,
     response: Response,
@@ -33,7 +39,12 @@ async def login(
     return user
 
 
-@router.post("/google-login", response_model=UserResponseDto, status_code=status.HTTP_200_OK)
+@router.post(
+    "/google-login",
+    response_model=UserResponseDto,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(rate_limit("auth_google_login"))],
+)
 async def login_google(
     data: TokenSchema,
     response: Response,

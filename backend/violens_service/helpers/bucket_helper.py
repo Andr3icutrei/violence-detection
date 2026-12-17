@@ -49,6 +49,31 @@ async def get_presigned_url(object_key: str, expiration: int = 3600) -> str:
         )
         return url
 
+
+async def get_presigned_put_url(
+    object_key: str,
+    *,
+    is_model: bool = False,
+    content_type: str = "application/octet-stream",
+    expiration: int = 1800,
+) -> str:
+    bucket = BUCKET_NAME_MODELS if is_model else BUCKET_NAME_DATASETS
+    if not bucket:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Target storage bucket is not configured.",
+        )
+    async with _s3_client() as s3_client:
+        return await s3_client.generate_presigned_url(
+            ClientMethod="put_object",
+            Params={
+                "Bucket": bucket,
+                "Key": object_key,
+                "ContentType": content_type,
+            },
+            ExpiresIn=expiration,
+        )
+
 async def get_object(object_key: str) -> Any :
     async with _s3_client() as s3_client:
         response = await s3_client.get_object(Bucket=BUCKET_NAME_DATASETS, Key=object_key)

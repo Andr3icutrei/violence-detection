@@ -9,3 +9,5 @@ python-dotenv==1.2.2
 starlette==1.3.1
 ultralytics==8.4.51
 uvicorn==0.49.0
+
+aio-pika>=9.4.0

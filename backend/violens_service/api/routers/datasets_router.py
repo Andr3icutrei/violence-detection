@@ -1,32 +1,19 @@
-import os
 from typing import List
 
 from fastapi import APIRouter, Depends
-from fastapi_mail import ConnectionConfig
 from starlette import status
 
 from api.dependencies import get_datasets_service
 from models.dataset_status import DatasetStatus
 from schemas.datasets_schema import DatasetResponseDto, CreateDatasetRequestDto, DatasetToReviewResponseDto, \
     DatasetWithVideosResponseDto, ReviewDatasetRequestDto, EditDatasetRequestDto, DatasetsStatsResponseDto, \
-    ValidateModelRequestDto, ValidateModelResponseDto
+    ValidateModelRequestDto, ValidateModelResponseDto, PresignedUploadRequestDto, PresignedUploadResponseDto, \
+    FinalizeDatasetUploadRequestDto, FinalizeDatasetUploadResponseDto
 from services.auth_service import get_current_admin_user, get_current_user
 
 router = APIRouter(
     prefix="/datasets",
     tags=["Datasets"],
-)
-
-conf = ConnectionConfig(
-    MAIL_USERNAME=os.getenv("MAIL_USERNAME"),
-    MAIL_PASSWORD=os.getenv("MAIL_PASSWORD"),
-    MAIL_FROM=os.getenv("MAIL_USERNAME"),
-    MAIL_PORT=587,
-    MAIL_SERVER="smtp.gmail.com",
-    MAIL_STARTTLS=True,
-    MAIL_SSL_TLS=False,
-    USE_CREDENTIALS=True,
-    VALIDATE_CERTS=True
 )
 
 @router.get("/get_accepted_datasets", response_model=List[DatasetResponseDto], status_code=status.HTTP_200_OK)
@@ -43,6 +30,24 @@ async def create_unofficial_dataset(
     datasets_service = Depends(get_datasets_service)
 ):
     await datasets_service.create_unofficial_dataset(create_dataset_dto, current_user.id)
+
+
+@router.post("/upload-urls", response_model=PresignedUploadResponseDto, status_code=status.HTTP_200_OK)
+async def create_dataset_upload_urls(
+    request: PresignedUploadRequestDto,
+    current_user = Depends(get_current_user),
+    datasets_service = Depends(get_datasets_service),
+) -> PresignedUploadResponseDto:
+    return await datasets_service.create_presigned_upload_urls(request, current_user.id)
+
+
+@router.post("/finalize", response_model=FinalizeDatasetUploadResponseDto, status_code=status.HTTP_202_ACCEPTED)
+async def finalize_dataset_upload(
+    request: FinalizeDatasetUploadRequestDto,
+    current_user = Depends(get_current_user),
+    datasets_service = Depends(get_datasets_service),
+) -> FinalizeDatasetUploadResponseDto:
+    return await datasets_service.finalize_direct_dataset_upload(request, current_user.id)
 
 @router.get("/get_datasets", response_model=List[DatasetToReviewResponseDto], status_code=status.HTTP_200_OK)
 async def get_datasets(
@@ -71,7 +76,7 @@ async def review_dataset(
     current_admin_user = Depends(get_current_admin_user),
     datasets_service = Depends(get_datasets_service)
 ):
-    result = await datasets_service.review_dataset(dataset_id, request.is_approved, request.videos, request.review_comment, conf, request.excluded_video_ids)
+    result = await datasets_service.review_dataset(dataset_id, request.is_approved, request.videos, request.review_comment, request.excluded_video_ids)
     return result
 
 @router.delete("/delete_dataset/{dataset_id}", status_code=status.HTTP_200_OK)
